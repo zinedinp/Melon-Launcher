@@ -275,8 +275,16 @@ impl Shell {
             self.settings.instance = selected;
             self.settings.save(&self.home);
         }
-        self.content.set_instance(self.selected().map(|i| i.path.clone()));
+        self.refresh_content();
         self.recheck();
+    }
+
+    /// Points the content column at the selected instance and reads its folders again.
+    pub(super) fn refresh_content(&mut self) {
+        let target = self
+            .selected()
+            .map(|i| (i.path.clone(), crate::store::shared::options_file(&self.home, i)));
+        self.content.set_instance(target);
     }
 
     pub fn selected(&self) -> Option<&Instance> {
@@ -291,7 +299,7 @@ impl Shell {
         self.settings.instance = Some(id.to_owned());
         self.settings.save(&self.home);
         self.side_scroll.reset();
-        self.content.set_instance(self.selected().map(|i| i.path.clone()));
+        self.refresh_content();
         self.recheck();
     }
 

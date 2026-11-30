@@ -20,10 +20,11 @@ pub enum Kind {
     ResourcePacks,
     Mods,
     Plugins,
+    ShaderPacks,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Saves, Kind::ResourcePacks, Kind::Mods, Kind::Plugins];
+    pub const ALL: [Kind; 5] = [Kind::Saves, Kind::ResourcePacks, Kind::Mods, Kind::Plugins, Kind::ShaderPacks];
 
     pub fn folder(self) -> &'static str {
         match self {
@@ -31,6 +32,7 @@ impl Kind {
             Kind::ResourcePacks => "resourcepacks",
             Kind::Mods => "mods",
             Kind::Plugins => "plugins",
+            Kind::ShaderPacks => "shaderpacks",
         }
     }
 }
@@ -235,6 +237,14 @@ pub fn apply_options(main: &Path, instance: &super::instances::Instance) {
         && e.kind() != ErrorKind::NotFound
     {
         eprintln!("Shared options.txt not copied: {e}");
+    }
+}
+
+/// The `options.txt` the instance's next game starts with: the shared one when it uses that.
+pub fn options_file(main: &Path, instance: &super::instances::Instance) -> PathBuf {
+    match instance.use_global_options {
+        true => dir(main, &instance.shared_folder).join(OPTIONS),
+        false => instance.path.join(OPTIONS),
     }
 }
 

@@ -8,6 +8,7 @@ mod java_play;
 mod lang;
 mod launcher;
 mod mods;
+mod shaders;
 mod play;
 mod self_update;
 mod store;

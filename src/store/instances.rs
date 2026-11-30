@@ -32,7 +32,7 @@ const ICON: &str = "icon.png";
 pub const ICON_SIDE: u32 = 128;
 const NOT_COPIED: &[&str] = &["logs", "crash-reports", ".cache", "natives"];
 /// Folders every instance has.
-const GAME_DIRS: [&str; 5] = ["mods", "plugins", "saves", "resourcepacks", "logs"];
+const GAME_DIRS: [&str; 6] = ["mods", "plugins", "saves", "resourcepacks", "shaderpacks", "logs"];
 /// What the main folder held for the game before instances had folders of their own.
 const LEGACY_GAME_FILES: &[&str] = &[
     "saves",
@@ -100,6 +100,8 @@ pub struct Shared {
     pub mods: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plugins: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shaderpacks: bool,
 }
 
 impl Shared {
@@ -109,6 +111,7 @@ impl Shared {
             Kind::ResourcePacks => self.resourcepacks,
             Kind::Mods => self.mods,
             Kind::Plugins => self.plugins,
+            Kind::ShaderPacks => self.shaderpacks,
         }
     }
 
@@ -118,6 +121,7 @@ impl Shared {
             Kind::ResourcePacks => self.resourcepacks = on,
             Kind::Mods => self.mods = on,
             Kind::Plugins => self.plugins = on,
+            Kind::ShaderPacks => self.shaderpacks = on,
         }
     }
 }

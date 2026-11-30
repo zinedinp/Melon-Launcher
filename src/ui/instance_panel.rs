@@ -1,5 +1,6 @@
 //! The right half: the selected instance. Head and actions on top, then two columns: what the
-//! instance is (version, folders, statistics, sharing) and what is in it (mods, plugins).
+//! instance is (version, folders, statistics, sharing) and what is in it (mods, plugins,
+//! shader packs).
 
 use super::instance_grid::icon_key;
 use super::kit::icons;
@@ -17,7 +18,7 @@ const SIDE_W: f32 = 178.0;
 const ROW: f32 = 18.0;
 const MEMORY_STEPS: [u32; 6] = [1024, 2048, 3072, 4096, 6144, 8192];
 /// Folders an instance has buttons for: text key and path under the instance.
-const FOLDERS: [(&str, &str); 7] = [
+const FOLDERS: [(&str, &str); 8] = [
     ("folder.instance", ""),
     ("folder.worlds", "saves"),
     ("folder.mods", "mods"),
@@ -25,6 +26,7 @@ const FOLDERS: [(&str, &str); 7] = [
     ("folder.resourcepacks", "resourcepacks"),
     ("folder.logs", "logs"),
     ("folder.screenshots", "screenshots"),
+    ("folder.shaders", "shaderpacks"),
 ];
 
 fn kind_key(kind: Kind) -> &'static str {
@@ -33,6 +35,7 @@ fn kind_key(kind: Kind) -> &'static str {
         Kind::ResourcePacks => "folder.resourcepacks",
         Kind::Mods => "folder.mods",
         Kind::Plugins => "folder.plugins",
+        Kind::ShaderPacks => "folder.shaders",
     }
 }
 
@@ -176,10 +179,6 @@ impl Shell {
                 melon_base::platform::open_dir(&path);
             }
         }
-        // TODO: shaderpacks: the client has no shader loader yet.
-        let shaders = Rect::new(x + half + 4.0, y + 3.0 * ROW, half, ROW - 2.0);
-        cx.button(shaders, cx.t("folder.shaders"), Btn::NORMAL.small().enabled(false));
-        cx.tooltip(shaders, cx.t("common.soon"));
         y += 4.0 * ROW + 8.0;
 
         y = cx.section(cx.t("panel.stats"), x, y, w);
@@ -432,7 +431,7 @@ impl Shell {
                 let copied = shared::copy_into(&self.home, &instance.shared_folder, &instance.path, kind);
                 if self.report(copied).is_some() {
                     self.notify(cx.tf("share.copied", &[cx.t(kind_key(kind)), &instance.shared_folder]));
-                    self.content.set_instance(Some(instance.path.clone()));
+                    self.refresh_content();
                 }
             }
             cx.tooltip(copy, cx.t("share.copy_tip"));
@@ -460,12 +459,6 @@ impl Shell {
             self.reload();
         }
         cx.tooltip(toggle, cx.t("share.options_tip"));
-        y += ROW;
-        // TODO: shaderpacks: share them like the other folders once the client loads shaders.
-        let (label, _, toggle) = row(y);
-        cx.label(cx.t("folder.shaders"), label.x, label.y + 5.0, label.w, theme::FAINT);
-        cx.toggle(toggle, false, false);
-        cx.tooltip(Rect::new(x, y, w, ROW), cx.t("common.soon"));
         y + ROW
     }
 }
