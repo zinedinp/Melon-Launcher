@@ -63,6 +63,8 @@ pub struct SettingsMenu {
     shared_scroll: Scroll,
     /// The controller test's input hub, while its tab is open.
     pads: Option<PadTest>,
+    /// The controller glyphs and pictures shown so far.
+    pad_glyphs: controllers::Glyphs,
 }
 
 impl SettingsMenu {
@@ -87,7 +89,13 @@ impl SettingsMenu {
             cleanup_scroll: Scroll::default(),
             shared_scroll: Scroll::default(),
             pads: None,
+            pad_glyphs: controllers::Glyphs::default(),
         }
+    }
+
+    /// Uploads the controller glyphs the page asked for.
+    pub fn update_glyphs(&mut self, renderer: &mut melon_base::gfx::Renderer2d) {
+        self.pad_glyphs.update(renderer);
     }
 
     /// Opens on the shared folders next time.
@@ -164,8 +172,9 @@ impl Shell {
             Tab::Shared => self.settings_shared(cx, page, status),
             Tab::Cleanup => self.settings_cleanup(cx, page, status),
             Tab::Controllers => {
-                let test = self.settings_menu.pads.get_or_insert_with(PadTest::start);
-                controllers::page(cx, page, test);
+                let menu = &mut self.settings_menu;
+                let test = menu.pads.get_or_insert_with(PadTest::start);
+                controllers::page(cx, page, test, &mut menu.pad_glyphs);
             }
             Tab::Advanced => self.settings_advanced(cx, page),
         }

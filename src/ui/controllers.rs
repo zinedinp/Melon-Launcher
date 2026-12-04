@@ -1,8 +1,14 @@
-//! Settings → Controllers: every pad found, what it is and can do, its
-//! input live, rumble and light tests, and what to set up outside the game.
-//! The input hub runs only while the page is open.
+//! Settings → Controllers: every pad found with its picture, what it is
+//! and can do, its input live on its own button glyphs, rumble and light
+//! tests, and what to set up outside the game. The input hub runs only
+//! while the page is open.
 
+use std::collections::HashMap;
 use std::time::Duration;
+
+use image::RgbaImage;
+use melon_base::gfx::{Renderer2d, TextureId};
+use melon_base::glyphs::{self, Catalog, Size};
 
 use automatix::{
     Automatix, Axis, Button, Caps, CommandError, Connection, Controls, Delivery, Device, DeviceId,
@@ -19,6 +25,45 @@ const PAD_W: f32 = 120.0;
 const PAD_H: f32 = 60.0;
 /// Light bar colours the LED test cycles through.
 const COLOURS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 80, 255], [255, 255, 255]];
+/// Glyphs and pictures drawn at twice their pixels.
+const GLYPH_SCALE: f32 = 2.0;
+
+/// Controller glyphs and pictures, uploaded as they are first shown and
+/// kept: the 2D renderer frees no textures, and there are few.
+#[derive(Default)]
+pub struct Glyphs {
+    loaded: HashMap<&'static str, Option<(TextureId, [f32; 2])>>,
+    waiting: Vec<(&'static str, RgbaImage)>,
+}
+
+impl Glyphs {
+    /// `path`'s texture and size; `None` until the next frame uploaded it.
+    fn get(&mut self, path: &'static str) -> Option<(TextureId, [f32; 2])> {
+        if let Some(known) = self.loaded.get(path) {
+            return *known;
+        }
+        if let Some(image) = Catalog::get().bytes(path).and_then(glyphs::decode) {
+            self.waiting.push((path, image));
+        }
+        self.loaded.insert(path, None);
+        None
+    }
+
+    /// Uploads the glyphs asked for since the last frame.
+    pub fn update(&mut self, renderer: &mut Renderer2d) {
+        for (path, image) in self.waiting.drain(..) {
+            let pixels = |v: u32| f32::from(u16::try_from(v).unwrap_or(u16::MAX));
+            let size = [pixels(image.width()), pixels(image.height())];
+            let texture = renderer.load_texture(&image).ok();
+            self.loaded.insert(path, texture.map(|t| (t, size)));
+        }
+    }
+}
+
+/// The glyph set of `pad`'s controller.
+fn glyph_set(pad: &Device) -> &'static str {
+    pad.family.unwrap_or(Family::Generic).glyph_set()
+}
 
 /// The open page's input hub and choices.
 pub struct PadTest {
@@ -138,7 +183,7 @@ fn origin_key(origin: Origin) -> Option<&'static str> {
 }
 
 /// The page.
-pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest) {
+pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest, glyphs: &mut Glyphs) {
     test.poll();
     let (x, y) = (page.x, page.y);
     let Some(hub) = &test.hub else {
@@ -180,7 +225,7 @@ pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest) {
     let detail = Rect::new(x + LIST_W + 16.0, y, page.w - LIST_W - 16.0, page.h);
     if let Some(pad) = test.selected.and_then(|id| pads.iter().find(|d| d.id == id)) {
         let state = hub.state(pad.id).unwrap_or_default();
-        let (colour, refused) = details(cx, detail, pad, &state, hub, test.colour);
+        let (colour, refused) = details(cx, detail, pad, &state, hub, test.colour, glyphs);
         test.colour = colour;
         if let Some(refused) = refused {
             test.refused = Some(refused.to_string());
@@ -200,8 +245,15 @@ fn details(
     state: &State,
     hub: &Automatix,
     colour: usize,
+    glyphs: &mut Glyphs,
 ) -> (usize, Option<CommandError>) {
     let (x, w) = (area.x, area.w);
+    let set = glyph_set(pad);
+    // The controller's picture at the top right.
+    if let Some((texture, [pw, ph])) = Catalog::get().preview(set).and_then(|p| glyphs.get(p)) {
+        let (pw, ph) = (pw * GLYPH_SCALE, ph * GLYPH_SCALE);
+        cx.image(texture, Rect::new(x + w - pw, area.y, pw, ph));
+    }
     let mut y = cx.section(&pad.name, x, area.y, w);
     let mut facts = vec![format!(
         "{:?} · {:04x}:{:04x}",
@@ -255,24 +307,38 @@ fn details(
     }
     y += STICK.max(PAD_H) + 10.0;
 
-    // Buttons the pad has, lit while held.
+    // Buttons the pad has, on their glyphs (else named), lit while held.
+    let row = 16.0 * GLYPH_SCALE + 6.0;
     let mut bx = x;
     for button in Button::ALL {
         if !pad.controls.contains(Controls::button(button)) {
             continue;
         }
+        let glyph = Catalog::get()
+            .button(set, button.name(), Size::Large)
+            .and_then(|path| glyphs.get(path));
         let text = label(pad.family, button);
-        let bw = cx.text_width(text) + 10.0;
+        let bw = glyph.map_or(cx.text_width(text) + 10.0, |(_, [gw, _])| gw * GLYPH_SCALE + 6.0);
         if bx + bw > x + w {
             bx = x;
-            y += 18.0;
+            y += row;
         }
         let fill = if state.held(button) { theme::ACCENT_FILL } else { theme::RAISED };
-        cx.frame(Rect::new(bx, y, bw, 15.0), fill, theme::EDGE);
-        cx.small(text, bx + 5.0, y + 2.0, theme::TEXT);
+        let cell = Rect::new(bx, y, bw, row - 4.0);
+        cx.frame(cell, fill, theme::EDGE);
+        match glyph {
+            Some((texture, [gw, gh])) => {
+                let (gw, gh) = (gw * GLYPH_SCALE, gh * GLYPH_SCALE);
+                let gy = y + ((cell.h - gh) / 2.0).floor();
+                cx.image(texture, Rect::new(bx + 3.0, gy, gw, gh));
+            }
+            None => {
+                cx.small(text, bx + 5.0, y + (cell.h - 10.0) / 2.0, theme::TEXT);
+            }
+        }
         bx += bw + 4.0;
     }
-    y += 24.0;
+    y += row + 6.0;
 
     if pad.controls.intersects(Controls::GYRO.with(Controls::ACCEL)) {
         let [gx, gy, gz] = state.gyro;

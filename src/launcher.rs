@@ -828,6 +828,7 @@ impl App {
             .heads
             .update(state.shell.accounts.list(), &mut state.renderer);
         state.shell.textures.update(&mut state.renderer);
+        state.shell.settings_menu.update_glyphs(&mut state.renderer);
         let size = state.size();
         let modal = state.modal_open();
         let status = Status {
