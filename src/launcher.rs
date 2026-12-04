@@ -750,6 +750,9 @@ impl App {
         if self.game.is_some() {
             return;
         }
+        if let Some(state) = &mut self.state {
+            state.shell.settings_menu.release_pads();
+        }
         let keep_open = Settings::load(&self.home).keep_open;
         // Read before the window (and with it the renderer) closes for the game.
         let gpu = self.state.as_ref().map(|s| Gpu {

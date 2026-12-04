@@ -2,6 +2,7 @@
 
 mod account_menu;
 mod content_list;
+mod controllers;
 pub mod heads;
 mod instance_grid;
 mod instance_panel;

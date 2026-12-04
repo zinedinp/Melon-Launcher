@@ -1,0 +1,308 @@
+//! Settings → Controllers: every pad found, what it is and can do, its
+//! input live, rumble and light tests, and what to set up outside the game.
+//! The input hub runs only while the page is open.
+
+use std::time::Duration;
+
+use automatix::{
+    Automatix, Axis, Button, Caps, CommandError, Connection, Controls, Delivery, Device, DeviceId,
+    Event, Family, Kind, Origin, Power, Requirement, Severity, State,
+};
+
+use super::kit::theme;
+use super::kit::{BUTTON_H, Btn, Cx, Rect};
+
+const LIST_W: f32 = 190.0;
+const ROW_H: f32 = 34.0;
+const STICK: f32 = 52.0;
+const PAD_W: f32 = 120.0;
+const PAD_H: f32 = 60.0;
+/// Light bar colours the LED test cycles through.
+const COLOURS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 80, 255], [255, 255, 255]];
+
+/// The open page's input hub and choices.
+pub struct PadTest {
+    hub: Option<Automatix>,
+    error: Option<String>,
+    selected: Option<DeviceId>,
+    colour: usize,
+    /// Why the last test command was refused.
+    refused: Option<String>,
+}
+
+impl PadTest {
+    pub fn start() -> Self {
+        let built = Automatix::builder()
+            .delivery(Delivery::Thread { waker: None })
+            .sensors(true)
+            .build();
+        let (hub, error) = match built {
+            Ok(hub) => (Some(hub), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        Self {
+            hub,
+            error,
+            selected: None,
+            colour: 0,
+            refused: None,
+        }
+    }
+
+    /// Takes the queued events; a new pad is selected when none is.
+    fn poll(&mut self) {
+        let Some(hub) = &mut self.hub else { return };
+        for event in hub.drain() {
+            match event {
+                Event::Removed(id) if self.selected == Some(id) => self.selected = None,
+                Event::UnclaimedActivity(id) => self.selected = Some(id),
+                _ => {}
+            }
+        }
+        let pads: Vec<DeviceId> = gamepads(hub).iter().map(|d| d.id).collect();
+        if self.selected.is_none_or(|id| !pads.contains(&id)) {
+            self.selected = pads.first().copied();
+        }
+    }
+}
+
+fn gamepads(hub: &Automatix) -> Vec<Device> {
+    hub.devices().into_iter().filter(|d| d.kind == Kind::Gamepad).collect()
+}
+
+/// A face button's name on this family's pads.
+fn label(family: Option<Family>, button: Button) -> &'static str {
+    let playstation = matches!(family, Some(Family::Ps3 | Family::Ps4 | Family::Ps5));
+    let nintendo = family.is_some_and(Family::nintendo_layout);
+    match (button, playstation, nintendo) {
+        (Button::South, true, _) => "Cross",
+        (Button::East, true, _) => "Circle",
+        (Button::West, true, _) => "Square",
+        (Button::North, true, _) => "Triangle",
+        (Button::South, _, true) => "B",
+        (Button::East, _, true) => "A",
+        (Button::West, _, true) => "Y",
+        (Button::North, _, true) => "X",
+        (Button::South, ..) => "A",
+        (Button::East, ..) => "B",
+        (Button::West, ..) => "X",
+        (Button::North, ..) => "Y",
+        (Button::LeftShoulder, true, _) => "L1",
+        (Button::RightShoulder, true, _) => "R1",
+        (Button::LeftShoulder, ..) => "LB",
+        (Button::RightShoulder, ..) => "RB",
+        (Button::Back, ..) => "Back",
+        (Button::Start, ..) => "Start",
+        (Button::Guide, ..) => "Home",
+        (Button::LeftStick, ..) => "L3",
+        (Button::RightStick, ..) => "R3",
+        (Button::DpadUp, ..) => "Up",
+        (Button::DpadDown, ..) => "Down",
+        (Button::DpadLeft, ..) => "Left",
+        (Button::DpadRight, ..) => "Right",
+        (Button::Touchpad, ..) => "Pad",
+        (Button::LeftPaddle1, ..) => "P1",
+        (Button::RightPaddle1, ..) => "P2",
+        (Button::LeftPaddle2, ..) => "P3",
+        (Button::RightPaddle2, ..) => "P4",
+        (Button::Misc1, ..) => "M1",
+        (Button::Misc2, ..) => "M2",
+        (Button::Misc3, ..) => "M3",
+        (Button::Misc4, ..) => "M4",
+        (Button::Misc5, ..) => "M5",
+        (Button::Misc6, ..) => "M6",
+    }
+}
+
+fn connection(cx: &Cx, device: &Device) -> String {
+    let link = match device.connection {
+        Connection::Wired => cx.t("controllers.wired"),
+        Connection::Wireless => cx.t("controllers.wireless"),
+        Connection::Unknown => "",
+    };
+    let power = match device.power {
+        Power::Battery(Some(p)) | Power::Charging(Some(p)) => format!("{p}%"),
+        Power::Charged => "100%".to_owned(),
+        _ => String::new(),
+    };
+    [link, power.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
+}
+
+fn origin_key(origin: Origin) -> Option<&'static str> {
+    match origin {
+        Origin::Physical => None,
+        Origin::Steam => Some("controllers.origin.steam"),
+        Origin::Remapper => Some("controllers.origin.remapper"),
+        Origin::SdlVirtual => Some("controllers.origin.virtual"),
+    }
+}
+
+/// The page.
+pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest) {
+    test.poll();
+    let (x, y) = (page.x, page.y);
+    let Some(hub) = &test.hub else {
+        let error = test.error.clone().unwrap_or_default();
+        cx.paragraph(&cx.tf("controllers.error", &[&error]), x, y, page.w, theme::DANGER);
+        return;
+    };
+    let pads = gamepads(hub);
+    let mut list_y = cx.section(cx.t("controllers.title"), x, y, LIST_W);
+    if pads.is_empty() {
+        let status = match hub.last_error() {
+            Some(error) => cx.tf("controllers.error", &[&error]),
+            None => cx.t("controllers.none").to_owned(),
+        };
+        list_y += cx.paragraph(&status, x, list_y, LIST_W, theme::DIM) + 8.0;
+    }
+    for pad in &pads {
+        let rect = Rect::new(x, list_y, LIST_W, ROW_H - 4.0);
+        let selected = test.selected == Some(pad.id);
+        if cx.button(rect, "", Btn::GHOST.selected(selected)) {
+            test.selected = Some(pad.id);
+        }
+        cx.label(&pad.name, x + 6.0, list_y + 3.0, LIST_W - 12.0, theme::TEXT);
+        let family = format!("{:?}", pad.family.unwrap_or(Family::Generic));
+        let line = [family, connection(cx, pad)].join(" · ");
+        cx.small_label(&line, x + 6.0, list_y + 16.0, LIST_W - 12.0, theme::DIM);
+        list_y += ROW_H;
+    }
+    list_y += 8.0;
+    // Worst first: what keeps a pad from working, and how to fix it.
+    for diagnostic in hub.diagnostics() {
+        let color = match diagnostic.severity {
+            Severity::Broken => theme::DANGER,
+            Severity::Degraded => theme::WARN,
+        };
+        list_y += cx.paragraph(&diagnostic.to_string(), x, list_y, LIST_W, color) + 6.0;
+    }
+
+    let detail = Rect::new(x + LIST_W + 16.0, y, page.w - LIST_W - 16.0, page.h);
+    if let Some(pad) = test.selected.and_then(|id| pads.iter().find(|d| d.id == id)) {
+        let state = hub.state(pad.id).unwrap_or_default();
+        let (colour, refused) = details(cx, detail, pad, &state, hub, test.colour);
+        test.colour = colour;
+        if let Some(refused) = refused {
+            test.refused = Some(refused.to_string());
+        }
+        if let Some(refused) = &test.refused {
+            cx.paragraph(refused, detail.x, detail.y + detail.h - 30.0, detail.w, theme::WARN);
+        }
+    }
+}
+
+/// One pad's facts, live input and tests; the LED colour index after, and
+/// why a test was refused.
+fn details(
+    cx: &mut Cx,
+    area: Rect,
+    pad: &Device,
+    state: &State,
+    hub: &Automatix,
+    colour: usize,
+) -> (usize, Option<CommandError>) {
+    let (x, w) = (area.x, area.w);
+    let mut y = cx.section(&pad.name, x, area.y, w);
+    let mut facts = vec![format!(
+        "{:?} · {:04x}:{:04x}",
+        pad.family.unwrap_or(Family::Generic),
+        pad.vendor,
+        pad.product
+    )];
+    if let Some(key) = origin_key(pad.origin) {
+        facts.push(cx.t(key).to_owned());
+    }
+    if pad.mirror_of.is_some() {
+        facts.push(cx.t("controllers.mirror").to_owned());
+    }
+    cx.small_label(&facts.join(" · "), x, y, w, theme::DIM);
+    y += 14.0;
+    for (requirement, key) in [
+        (Requirement::FULL_3D, "controllers.fit.full"),
+        (Requirement::CLASSIC_2D, "controllers.fit.classic"),
+        (Requirement::POINTER, "controllers.fit.pointer"),
+    ] {
+        let (mark, color) = if pad.meets(requirement) { ("✓", theme::ACCENT) } else { ("✗", theme::FAINT) };
+        cx.small_label(&format!("{mark} {}", cx.t(key)), x, y, w, color);
+        y += 12.0;
+    }
+    y += 8.0;
+
+    // Sticks, triggers.
+    for (i, (ax, ay)) in [(Axis::LeftX, Axis::LeftY), (Axis::RightX, Axis::RightY)].into_iter().enumerate() {
+        let left = x + i as f32 * (STICK + 12.0);
+        let rect = Rect::new(left, y, STICK, STICK);
+        cx.frame(rect, theme::FIELD, theme::EDGE);
+        let dot_x = left + (state.axis(ax) + 1.0) / 2.0 * (STICK - 6.0);
+        let dot_y = y + (state.axis(ay) + 1.0) / 2.0 * (STICK - 6.0);
+        cx.fill(Rect::new(dot_x, dot_y, 6.0, 6.0), theme::ACCENT);
+    }
+    for (i, axis) in [Axis::LeftTrigger, Axis::RightTrigger].into_iter().enumerate() {
+        let left = x + 2.0 * (STICK + 12.0) + i as f32 * 18.0;
+        cx.frame(Rect::new(left, y, 10.0, STICK), theme::FIELD, theme::EDGE);
+        let h = state.axis(axis) * STICK;
+        cx.fill(Rect::new(left, y + STICK - h, 10.0, h), theme::ACCENT);
+    }
+    // The touchpad and its fingers.
+    if pad.controls.contains(Controls::TOUCHPAD) {
+        let left = x + 2.0 * (STICK + 12.0) + 44.0;
+        cx.frame(Rect::new(left, y, PAD_W, PAD_H), theme::FIELD, theme::EDGE);
+        for finger in state.fingers.iter().filter(|f| f.down) {
+            let fx = left + finger.x * (PAD_W - 6.0);
+            let fy = y + finger.y * (PAD_H - 6.0);
+            cx.fill(Rect::new(fx, fy, 6.0, 6.0), theme::WARN);
+        }
+    }
+    y += STICK.max(PAD_H) + 10.0;
+
+    // Buttons the pad has, lit while held.
+    let mut bx = x;
+    for button in Button::ALL {
+        if !pad.controls.contains(Controls::button(button)) {
+            continue;
+        }
+        let text = label(pad.family, button);
+        let bw = cx.text_width(text) + 10.0;
+        if bx + bw > x + w {
+            bx = x;
+            y += 18.0;
+        }
+        let fill = if state.held(button) { theme::ACCENT_FILL } else { theme::RAISED };
+        cx.frame(Rect::new(bx, y, bw, 15.0), fill, theme::EDGE);
+        cx.small(text, bx + 5.0, y + 2.0, theme::TEXT);
+        bx += bw + 4.0;
+    }
+    y += 24.0;
+
+    if pad.controls.intersects(Controls::GYRO.with(Controls::ACCEL)) {
+        let [gx, gy, gz] = state.gyro;
+        let [ax, ay, az] = state.accel;
+        let text = format!("gyro {gx:+.2} {gy:+.2} {gz:+.2}   accel {ax:+.1} {ay:+.1} {az:+.1}");
+        cx.small_label(&text, x, y, w, theme::DIM);
+        y += 16.0;
+    }
+
+    // Tests.
+    let mut colour = colour;
+    let mut bx = x;
+    let mut test = |cx: &mut Cx, key: &'static str, enabled: bool| {
+        let text = cx.t(key);
+        let bw = cx.text_width(text) + 16.0;
+        let clicked = cx.button(Rect::new(bx, y, bw, BUTTON_H), text, Btn::NORMAL.enabled(enabled));
+        bx += bw + 6.0;
+        clicked
+    };
+    let second = Duration::from_millis(600);
+    let mut result = Ok(());
+    if test(cx, "controllers.rumble", pad.caps.contains(Caps::RUMBLE)) {
+        result = hub.rumble(pad.id, 0.8, 0.8, second);
+    }
+    if test(cx, "controllers.trigger_rumble", pad.caps.contains(Caps::TRIGGER_RUMBLE)) {
+        result = hub.trigger_rumble(pad.id, 0.8, 0.8, second);
+    }
+    if test(cx, "controllers.led", pad.caps.contains(Caps::RGB_LED)) {
+        colour = (colour + 1) % COLOURS.len();
+        result = hub.set_led(pad.id, COLOURS[colour]);
+    }
+    (colour, result.err())
+}

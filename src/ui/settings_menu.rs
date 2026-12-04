@@ -1,4 +1,5 @@
-//! The launcher's settings: language, Java, folders, assets, shared folders, cleaning up.
+//! The launcher's settings: language, Java, folders, assets, shared folders, cleaning up,
+//! controllers.
 
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, GAP, Scroll};
@@ -14,6 +15,7 @@ use crate::store::settings::Settings;
 use super::jar::JarSource;
 use super::kit::Rect;
 use super::kit::TextField;
+use super::controllers::{self, PadTest};
 use melon_base::prepare;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -31,16 +33,18 @@ enum Tab {
     Assets,
     Shared,
     Cleanup,
+    Controllers,
     Advanced,
 }
 
-const TABS: [(Tab, &str); 7] = [
+const TABS: [(Tab, &str); 8] = [
     (Tab::General, "settings.general"),
     (Tab::Java, "settings.java"),
     (Tab::Folders, "settings.folders"),
     (Tab::Assets, "settings.assets"),
     (Tab::Shared, "settings.shared_tab"),
     (Tab::Cleanup, "settings.cleanup"),
+    (Tab::Controllers, "settings.controllers"),
     (Tab::Advanced, "settings.advanced"),
 ];
 
@@ -57,6 +61,8 @@ pub struct SettingsMenu {
     scan_rx: Option<Receiver<Vec<Item>>>,
     cleanup_scroll: Scroll,
     shared_scroll: Scroll,
+    /// The controller test's input hub, while its tab is open.
+    pads: Option<PadTest>,
 }
 
 impl SettingsMenu {
@@ -80,12 +86,18 @@ impl SettingsMenu {
             scan_rx: None,
             cleanup_scroll: Scroll::default(),
             shared_scroll: Scroll::default(),
+            pads: None,
         }
     }
 
     /// Opens on the shared folders next time.
     pub fn show_shared(&mut self) {
         self.tab = Tab::Shared;
+    }
+
+    /// Stops the controller test, so the game has the pads to itself.
+    pub fn release_pads(&mut self) {
+        self.pads = None;
     }
 
     fn poll(&mut self) {
@@ -140,6 +152,9 @@ impl Shell {
                 self.settings_menu.tab = *tab;
             }
         }
+        if self.settings_menu.tab != Tab::Controllers {
+            self.settings_menu.release_pads();
+        }
         let page = Rect::new(body.x + TAB_W + 12.0, body.y + 10.0, body.w - TAB_W - 24.0, body.h - 18.0);
         match self.settings_menu.tab {
             Tab::General => self.settings_general(cx, page, out),
@@ -148,6 +163,10 @@ impl Shell {
             Tab::Assets => self.settings_assets(cx, page, status, out),
             Tab::Shared => self.settings_shared(cx, page, status),
             Tab::Cleanup => self.settings_cleanup(cx, page, status),
+            Tab::Controllers => {
+                let test = self.settings_menu.pads.get_or_insert_with(PadTest::start);
+                controllers::page(cx, page, test);
+            }
             Tab::Advanced => self.settings_advanced(cx, page),
         }
     }
