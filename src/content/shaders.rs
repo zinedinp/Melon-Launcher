@@ -1,6 +1,7 @@
 //! The shader packs of an instance and which one the game runs (`melon.shaderPack` in its
 //! `options.txt`). The game loads them; the launcher lists them and picks one.
 
+use melon_base::shaderpack::Format;
 use std::path::{Path, PathBuf};
 
 const KEY: &str = "melon.shaderPack:";
@@ -13,6 +14,8 @@ pub struct Pack {
     pub path: PathBuf,
     /// A zip's size in bytes; none for a folder.
     pub zip_bytes: Option<u64>,
+    /// Which loader reads it; none when it is no pack the game knows.
+    pub format: Option<Format>,
 }
 
 /// The packs in `dir`, by name.
@@ -33,11 +36,17 @@ pub fn list(dir: &Path) -> Vec<Pack> {
                 (false, true) => Some(entry.metadata().ok()?.len()),
                 (false, false) => return None,
             };
-            Some(Pack { name, path, zip_bytes })
+            let format = melon_base::shaderpack::format_at(&path);
+            Some(Pack { name, path, zip_bytes, format })
         })
         .collect();
     packs.sort_by_key(|pack| pack.name.to_lowercase());
     packs
+}
+
+/// Where the game keeps the option values of the pack `name` in `dir`.
+pub fn settings_file(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.txt"))
 }
 
 /// The pack `options` turns on, if any.

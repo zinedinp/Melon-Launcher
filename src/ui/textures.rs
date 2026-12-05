@@ -1,4 +1,4 @@
-//! Icons the window shows: instance icons and the icons inside mod zips.
+//! Icons the window shows: instance icons, the icons inside mod zips and those from the web.
 
 use image::RgbaImage;
 use melon_base::gfx::{Renderer2d, TextureId};
@@ -55,6 +55,12 @@ fn bounded(image: image::DynamicImage) -> RgbaImage {
 /// A PNG file as an icon.
 pub fn png_file(path: &Path) -> Option<RgbaImage> {
     image::open(path).ok().map(bounded)
+}
+
+/// A file in any format the `image` crate knows, told by its bytes, as an icon.
+pub fn image_file(path: &Path) -> Option<RgbaImage> {
+    let bytes = std::fs::read(path).ok()?;
+    image::load_from_memory(&bytes).ok().map(bounded)
 }
 
 /// `name` inside a zip as an icon.

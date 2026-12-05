@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const MANIFEST: &str = "melon-mod.toml";
-const STATE_FILE: &str = "mods.json";
+pub const MANIFEST: &str = "melon-mod.toml";
+pub const STATE_FILE: &str = "mods.json";
 /// A mod's icon, in the zip's root.
 pub const ICON: &str = "icon.png";
 
@@ -25,6 +25,12 @@ pub struct Manifest {
     /// `none`, `wasm`, `source` or `prebuilt`.
     #[serde(default = "none")]
     pub code: String,
+    /// The mod API it is written against.
+    #[serde(default = "first_api")]
+    pub api: u32,
+    /// Ids of the mods it needs.
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 fn both() -> String {
@@ -33,6 +39,10 @@ fn both() -> String {
 
 fn none() -> String {
     "none".into()
+}
+
+fn first_api() -> u32 {
+    1
 }
 
 impl Manifest {
@@ -128,6 +138,7 @@ mod tests {
         assert_eq!(manifest.display_name(), "hello");
         assert_eq!(manifest.description.as_deref(), Some("Says hello"));
         assert_eq!((manifest.side.as_str(), manifest.code.as_str()), ("client", "none"));
+        assert_eq!(manifest.api, 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

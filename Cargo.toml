@@ -1,6 +1,6 @@
 [package]
 name = "melon-launcher"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100.0"
 description = "Melon launcher, versioned independently of the game client"
@@ -19,7 +19,7 @@ automatix = { version = "^0.1.1", features = ["controller"] }
 melon-base = { git = "https://github.com/zinedinp/Melon-Client", branch = "main", features = ["glyphs"] }
 # Mojang's services: friends, presence, block list, key pairs.
 melon-services = { git = "https://github.com/zinedinp/Melon-Client", branch = "main" }
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"

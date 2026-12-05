@@ -1,0 +1,346 @@
+//! What is in an instance: its mods, plugins and shader packs, as rows to show, switch, copy
+//! and export.
+
+pub mod export;
+pub mod hashes;
+pub mod mods;
+pub mod plugins;
+pub mod shaders;
+pub mod sources;
+pub mod wasm;
+
+use hashes::Stamp;
+use melon_base::shaderpack::Format;
+use sources::{Record, Sources};
+use std::path::{Path, PathBuf};
+
+/// The three kinds of content, each with its folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Kind {
+    #[default]
+    Mods,
+    Plugins,
+    Shaders,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::Mods, Kind::Plugins, Kind::Shaders];
+
+    /// The folder below the instance.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Kind::Mods => "mods",
+            Kind::Plugins => "plugins",
+            Kind::Shaders => "shaderpacks",
+        }
+    }
+}
+
+/// Where a row's icon comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Icon {
+    #[default]
+    None,
+    /// `icon.png` in a mod zip.
+    Zip(PathBuf),
+    /// A picture on the web, cached on disk.
+    Url(String),
+}
+
+/// One mod, plugin or shader pack.
+#[derive(Clone, Debug, Default)]
+pub struct Entry {
+    pub path: PathBuf,
+    /// The file or folder name, `.deactivated` left out.
+    pub file: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// The API it is written against: a mod's API, a plugin's Pumpkin API, a pack's format.
+    pub api: Option<String>,
+    /// A mod's kind of code and side, as its manifest names them.
+    pub kinds: Option<(String, String)>,
+    pub icon: Icon,
+    /// On or off; `None` when it has no switch.
+    pub enabled: Option<bool>,
+    /// The name of the mod a plugin was copied from: its switch follows the mod.
+    pub from_mod: Option<String>,
+    pub error: Option<String>,
+    /// The file or folder that holds its settings, when there is one.
+    pub config: Option<PathBuf>,
+    /// A mod's id.
+    pub id: Option<String>,
+    /// A plugin bought on the market: never exported.
+    pub paid: bool,
+    pub source: Option<Record>,
+    /// For files: what the hash is kept by.
+    pub stamp: Option<Stamp>,
+}
+
+impl Entry {
+    /// "Name Version (sha256)", for sharing one entry.
+    pub fn info_line(&self, sha: Option<&str>) -> String {
+        let mut line = self.name.clone();
+        if !self.version.is_empty() {
+            line = format!("{line} {}", self.version);
+        }
+        match sha {
+            Some(sha) => format!("{line} (sha256:{sha})"),
+            None => line,
+        }
+    }
+}
+
+/// What the selected instance holds.
+#[derive(Default)]
+pub struct Contents {
+    pub game_dir: Option<PathBuf>,
+    /// The `options.txt` the instance's next game reads.
+    pub options: Option<PathBuf>,
+    pub state: mods::State,
+    pub mods: Vec<Entry>,
+    pub plugins: Vec<Entry>,
+    pub shaders: Vec<Entry>,
+    /// The shader pack the game runs.
+    pub active_shader: Option<String>,
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// `path` when it exists.
+fn existing(path: PathBuf) -> Option<PathBuf> {
+    path.exists().then_some(path)
+}
+
+impl Contents {
+    /// Reads an instance's folders; `options` is the `options.txt` its game reads.
+    pub fn load(game_dir: PathBuf, options: PathBuf) -> Self {
+        let mut contents = Self {
+            game_dir: Some(game_dir),
+            options: Some(options),
+            ..Self::default()
+        };
+        contents.reload();
+        contents
+    }
+
+    /// Reads the folders again.
+    pub fn reload(&mut self) {
+        self.active_shader = self.options.as_deref().and_then(shaders::active);
+        let Some(game_dir) = self.game_dir.clone() else {
+            return;
+        };
+        self.state = mods::State::load(&game_dir);
+        self.mods = self.read_mods(&game_dir);
+        self.plugins = self.read_plugins(&game_dir.join(Kind::Plugins.folder()));
+        self.shaders = self.read_shaders(&game_dir.join(Kind::Shaders.folder()));
+    }
+
+    fn read_mods(&self, game_dir: &Path) -> Vec<Entry> {
+        mods::list(&game_dir.join(Kind::Mods.folder()))
+            .into_iter()
+            .map(|(path, manifest)| {
+                let stamp = hashes::stamp(&path);
+                let file = file_name(&path);
+                match manifest {
+                    Ok(manifest) => Entry {
+                        name: manifest.display_name().to_owned(),
+                        version: manifest.version.clone(),
+                        description: manifest.description.clone().unwrap_or_default(),
+                        api: Some(format!("API {}", manifest.api)),
+                        enabled: Some(self.state.is_enabled(&manifest.id)),
+                        config: existing(game_dir.join("config").join(&manifest.id)),
+                        icon: Icon::Zip(path.clone()),
+                        kinds: Some((manifest.code, manifest.side)),
+                        id: Some(manifest.id),
+                        file,
+                        path,
+                        stamp,
+                        ..Entry::default()
+                    },
+                    Err(error) => Entry {
+                        name: file.clone(),
+                        error: Some(error),
+                        file,
+                        path,
+                        stamp,
+                        ..Entry::default()
+                    },
+                }
+            })
+            .collect()
+    }
+
+    fn read_plugins(&self, dir: &Path) -> Vec<Entry> {
+        let sources = Sources::load(dir);
+        plugins::list(dir)
+            .into_iter()
+            .map(|plugin| {
+                let stem = plugin.stem().to_owned();
+                let parent = self.mods.iter().find(|m| m.id.as_deref() == Some(stem.as_str()));
+                let market = plugin.wasm.as_ref().and_then(|w| w.market.clone());
+                let source = sources.files.get(&plugin.file).cloned();
+                let api = match &plugin.wasm {
+                    Some(info) => info.api.clone(),
+                    None => Some("native".to_owned()),
+                };
+                let data_name = market.as_ref().map_or(stem.as_str(), |m| m.plugin_name.as_str());
+                let config = existing(dir.join(plugins::DATA).join(data_name));
+                let mut entry = Entry {
+                    name: stem.clone(),
+                    api,
+                    enabled: Some(plugin.enabled),
+                    config,
+                    stamp: hashes::stamp(&plugin.path),
+                    file: plugin.file,
+                    path: plugin.path,
+                    ..Entry::default()
+                };
+                if let Some(parent) = parent {
+                    entry.name = parent.name.clone();
+                    entry.version = parent.version.clone();
+                    entry.description = parent.description.clone();
+                    entry.icon = parent.icon.clone();
+                    entry.from_mod = Some(parent.name.clone());
+                    entry.enabled = parent.enabled;
+                }
+                if let Some(market) = market {
+                    entry.name = market.plugin_name;
+                    entry.version = market.version;
+                    entry.paid = market.is_paid;
+                }
+                if let Some(record) = &source {
+                    entry.description = record.description.clone();
+                    entry.icon = record.icon_url.clone().map_or(entry.icon, Icon::Url);
+                    if entry.version.is_empty() {
+                        entry.version = record.version.clone();
+                    }
+                }
+                entry.source = source;
+                entry
+            })
+            .collect()
+    }
+
+    fn read_shaders(&self, dir: &Path) -> Vec<Entry> {
+        let sources = Sources::load(dir);
+        shaders::list(dir)
+            .into_iter()
+            .map(|pack| {
+                let source = sources.files.get(&pack.name).cloned();
+                let name = pack.name.strip_suffix(".zip").unwrap_or(&pack.name).to_owned();
+                let api = pack.format.map(|format| match format {
+                    Format::OptiFine => "OptiFine/Iris".to_owned(),
+                    Format::Aperture => "Aperture".to_owned(),
+                });
+                Entry {
+                    name: source.as_ref().map_or(name, |r| r.title.clone()),
+                    version: source.as_ref().map(|r| r.version.clone()).unwrap_or_default(),
+                    description: source.as_ref().map(|r| r.description.clone()).unwrap_or_default(),
+                    icon: source.as_ref().and_then(|r| r.icon_url.clone()).map_or(Icon::None, Icon::Url),
+                    api,
+                    enabled: Some(self.active_shader.as_deref() == Some(pack.name.as_str())),
+                    config: existing(shaders::settings_file(dir, &pack.name)),
+                    stamp: hashes::stamp(&pack.path),
+                    file: pack.name,
+                    path: pack.path,
+                    source,
+                    ..Entry::default()
+                }
+            })
+            .collect()
+    }
+
+    pub fn entries(&self, kind: Kind) -> &[Entry] {
+        match kind {
+            Kind::Mods => &self.mods,
+            Kind::Plugins => &self.plugins,
+            Kind::Shaders => &self.shaders,
+        }
+    }
+
+    /// Switched-on mods shipped as source code, which the game builds with Rust.
+    pub fn source_mods(&self) -> usize {
+        self.mods
+            .iter()
+            .filter(|entry| entry.kinds.as_ref().is_some_and(|(code, _)| code == "source"))
+            .filter(|entry| entry.enabled == Some(true))
+            .count()
+    }
+
+    /// Flips the switch of row `index`: a mod (and its plugin copy), a plugin, or the shader
+    /// pack the game runs (one at a time).
+    pub fn switch(&mut self, kind: Kind, index: usize) -> Result<(), String> {
+        let Some(game_dir) = self.game_dir.clone() else {
+            return Ok(());
+        };
+        let Some(entry) = self.entries(kind).get(index).cloned() else {
+            return Ok(());
+        };
+        let on = entry.enabled != Some(true);
+        match kind {
+            Kind::Mods => {
+                let Some(id) = &entry.id else {
+                    return Ok(());
+                };
+                self.state.set_enabled(id, on);
+                self.state.save(&game_dir).map_err(|e| format!("{}: {e}", mods::STATE_FILE))?;
+                plugins::follow_mod(&game_dir.join(Kind::Plugins.folder()), id, on)
+                    .map_err(|e| format!("{}: {e}", entry.file))?;
+            }
+            Kind::Plugins if entry.from_mod.is_none() => {
+                plugins::set_enabled(&entry.path, on).map_err(|e| format!("{}: {e}", entry.file))?;
+            }
+            Kind::Plugins => {}
+            Kind::Shaders => {
+                let Some(options) = &self.options else {
+                    return Ok(());
+                };
+                let pick = on.then_some(entry.file.as_str());
+                shaders::set_active(options, pick).map_err(|e| format!("options.txt: {e}"))?;
+            }
+        }
+        self.reload();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn mod_zip(path: &Path, id: &str) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file(mods::MANIFEST, zip::write::SimpleFileOptions::default()).unwrap();
+        write!(zip, "id = \"{id}\"\nversion = \"1.0\"\nname = \"Hello\"\napi = 2\nside = \"both\"\n").unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_mod_switches_its_plugin_copy_along() {
+        let dir = crate::store::scratch("contents");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        mod_zip(&dir.join("mods/hello.zip"), "hello");
+        std::fs::write(dir.join("plugins/hello.wasm"), b"").unwrap();
+        std::fs::write(dir.join("plugins/Other.wasm"), b"").unwrap();
+        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
+        assert_eq!(contents.mods[0].api.as_deref(), Some("API 2"));
+        let copy = &contents.plugins[0];
+        assert_eq!((copy.name.as_str(), copy.from_mod.as_deref()), ("Hello", Some("Hello")));
+        contents.switch(Kind::Mods, 0).unwrap();
+        assert_eq!(contents.mods[0].enabled, Some(false));
+        assert!(dir.join("plugins/hello.wasm.deactivated").is_file());
+        assert_eq!(contents.plugins[0].enabled, Some(false));
+        contents.switch(Kind::Plugins, 0).unwrap();
+        assert!(dir.join("plugins/hello.wasm.deactivated").is_file(), "a mod's copy follows the mod only");
+        contents.switch(Kind::Plugins, 1).unwrap();
+        assert!(dir.join("plugins/Other.wasm.deactivated").is_file());
+        assert_eq!(contents.mods[0].info_line(Some("ab")), "Hello 1.0 (sha256:ab)");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

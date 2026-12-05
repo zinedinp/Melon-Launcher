@@ -1,0 +1,403 @@
+//! Downloading content: plugins from the Pumpkin market, shader packs from Modrinth. Mods have
+//! no official source yet.
+
+use super::rows::{ICON, ROW_H, title_line};
+use super::{ContentMenu, draw_icon};
+use crate::content::sources::Site;
+use crate::content::{Icon, Kind};
+use crate::ui::kit::theme;
+use crate::ui::kit::{BUTTON_H, Btn, Cx, Rect, Scroll, TextField};
+use crate::ui::textures::Textures;
+use crate::web::{Job, modrinth, pumpkin};
+use std::path::PathBuf;
+
+const MORE_H: f32 = 28.0;
+
+/// One search: its field, its choices and what came back.
+struct Search<T> {
+    field: Option<TextField>,
+    results: Vec<T>,
+    job: Option<Job<(Vec<T>, bool)>>,
+    /// The running search adds a page instead of starting over.
+    appending: bool,
+    more: bool,
+    error: Option<String>,
+    ran: bool,
+    /// The category (plugins; 0 is all) or the order (shaders).
+    choice: usize,
+    /// Shaders only for the game's Minecraft version.
+    game_only: bool,
+    scroll: Scroll,
+}
+
+impl<T> Default for Search<T> {
+    fn default() -> Self {
+        Self {
+            field: None,
+            results: Vec::new(),
+            job: None,
+            appending: false,
+            more: false,
+            error: None,
+            ran: false,
+            choice: 0,
+            game_only: true,
+            scroll: Scroll::default(),
+        }
+    }
+}
+
+impl<T: Send + 'static> Search<T> {
+    fn text(&self) -> String {
+        self.field.as_ref().map(|f| f.value().trim().to_owned()).unwrap_or_default()
+    }
+
+    fn start(&mut self, more: bool, work: impl FnOnce() -> Result<(Vec<T>, bool), String> + Send + 'static) {
+        self.appending = more;
+        self.error = None;
+        self.ran = true;
+        if !more {
+            self.scroll.reset();
+        }
+        self.job = Some(Job::spawn(move |_| work()));
+    }
+
+    fn poll(&mut self) {
+        let Some(done) = self.job.as_ref().and_then(Job::poll) else {
+            return;
+        };
+        self.job = None;
+        match done {
+            Ok((items, more)) => {
+                if !self.appending {
+                    self.results.clear();
+                }
+                self.results.extend(items);
+                self.more = more;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+}
+
+/// A result as a row shows it.
+struct Card {
+    project: String,
+    title: String,
+    version: String,
+    api: String,
+    line: String,
+    by: String,
+    icon: Icon,
+    page: Option<String>,
+    installed: bool,
+}
+
+/// What the result list asks for.
+enum Ask {
+    Install(usize),
+    Page(String),
+    More,
+}
+
+#[derive(Default)]
+pub(super) struct Browse {
+    plugins: Search<pumpkin::Plugin>,
+    shaders: Search<modrinth::Hit>,
+    /// Downloads under way: project id, title and job.
+    installing: Vec<(String, String, Job<PathBuf>)>,
+}
+
+impl ContentMenu {
+    /// Takes in finished searches and downloads.
+    pub(super) fn poll_jobs(&mut self, cx: &Cx) {
+        self.browse.plugins.poll();
+        self.browse.shaders.poll();
+        self.poll_export(cx);
+        let mut finished = Vec::new();
+        self.browse.installing.retain(|(_, title, job)| match job.poll() {
+            Some(done) => {
+                finished.push((title.clone(), done));
+                false
+            }
+            None => true,
+        });
+        for (title, done) in finished {
+            match done {
+                Ok(_) => {
+                    self.contents.reload();
+                    self.say(cx.tf("browse.installed", &[&title]));
+                }
+                Err(error) => self.warn(format!("{title}: {error}")),
+            }
+        }
+    }
+
+    pub(super) fn browse_view(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
+        match self.kind {
+            Kind::Mods => {
+                cx.paragraph(cx.t("browse.no_mod_source"), area.x, area.y + 4.0, area.w, theme::DIM);
+            }
+            Kind::Plugins => self.plugin_browse(cx, textures, area),
+            Kind::Shaders => self.shader_browse(cx, textures, area),
+        }
+    }
+
+    fn plugin_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
+        let search = &mut self.browse.plugins;
+        let field = search.field.get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
+        let row = area.y;
+        let field_w = (area.w - 320.0).max(120.0);
+        let mut go = cx.field(field, Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0)).submitted;
+        let mut x = area.x + field_w + 6.0;
+        let all = cx.t("browse.all_categories").to_owned();
+        let label = match search.choice {
+            0 => all.clone(),
+            i => pumpkin::CATEGORIES[i - 1].to_owned(),
+        };
+        let current = search.choice;
+        let picked = cx.dropdown("market-category", Rect::new(x, row, 130.0, BUTTON_H), &label, true, move || {
+            let mut items = vec![all];
+            items.extend(pumpkin::CATEGORIES.iter().map(|c| (*c).to_owned()));
+            (items, Some(current))
+        });
+        if let Some(choice) = picked.filter(|c| *c != search.choice) {
+            search.choice = choice;
+            go = true;
+        }
+        x += 136.0;
+        go |= cx.button(Rect::new(x, row, 70.0, BUTTON_H), cx.t("browse.search"), Btn::PRIMARY);
+        if cx.button(Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H), cx.t("browse.website"), Btn::NORMAL) {
+            melon_base::platform::open_url(pumpkin::SITE);
+        }
+        if go || (!search.ran && search.job.is_none()) {
+            start_plugins(search, false);
+        }
+        cx.small_label(cx.t("browse.market_note"), area.x, row + BUTTON_H + 5.0, area.w, theme::FAINT);
+
+        let plugins = &self.contents.plugins;
+        let cards: Vec<Card> = self
+            .browse
+            .plugins
+            .results
+            .iter()
+            .map(|p| Card {
+                project: p.public_id.clone(),
+                title: p.name.clone(),
+                version: p.version.clone(),
+                api: p.api_version.clone().unwrap_or_default(),
+                line: p.category.clone(),
+                by: cx.tf("browse.by", &[&p.dev_name, &p.downloads.to_string()]),
+                icon: p.preview_url.clone().map_or(Icon::None, Icon::Url),
+                page: None,
+                installed: plugins.iter().any(|e| {
+                    e.file == p.file_name() || e.source.as_ref().is_some_and(|r| r.site == Site::Pumpkin && r.project == p.public_id)
+                }),
+            })
+            .collect();
+        let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
+        let search = &self.browse.plugins;
+        let state = (search.job.is_some(), search.appending, search.more, search.error.clone(), search.ran);
+        let mut scroll = std::mem::take(&mut self.browse.plugins.scroll);
+        let ask = self.cards(cx, textures, list, &cards, &mut scroll, state);
+        self.browse.plugins.scroll = scroll;
+        match ask {
+            Some(Ask::Install(i)) => {
+                let plugin = self.browse.plugins.results[i].clone();
+                if let Some(dir) = self.folder(Kind::Plugins) {
+                    let job = pumpkin::install(dir, plugin.clone());
+                    self.browse.installing.push((plugin.public_id, plugin.name, job));
+                }
+            }
+            Some(Ask::More) => start_plugins(&mut self.browse.plugins, true),
+            Some(Ask::Page(url)) => melon_base::platform::open_url(&url),
+            None => {}
+        }
+    }
+
+    fn shader_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
+        let game = melon_base::home::VERSION;
+        let search = &mut self.browse.shaders;
+        let field = search.field.get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
+        let row = area.y;
+        let field_w = (area.w - 420.0).max(120.0);
+        let mut go = cx.field(field, Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0)).submitted;
+        let mut x = area.x + field_w + 6.0;
+        let sorts: Vec<String> = modrinth::SORTS.iter().map(|(_, key)| cx.t(key).to_owned()).collect();
+        let current = search.choice;
+        let label = sorts[current].clone();
+        let picked = cx.dropdown("modrinth-sort", Rect::new(x, row, 120.0, BUTTON_H), &label, true, move || (sorts, Some(current)));
+        if let Some(choice) = picked.filter(|c| *c != search.choice) {
+            search.choice = choice;
+            go = true;
+        }
+        x += 126.0;
+        let only = cx.tf("browse.only_version", &[game]);
+        let toggle = Rect::new(x, row, 100.0, BUTTON_H);
+        if cx.toggle_row(toggle, &only, search.game_only, true) {
+            search.game_only = !search.game_only;
+            go = true;
+        }
+        x += 106.0;
+        go |= cx.button(Rect::new(x, row, 70.0, BUTTON_H), cx.t("browse.search"), Btn::PRIMARY);
+        if cx.button(Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H), cx.t("browse.website"), Btn::NORMAL) {
+            melon_base::platform::open_url(modrinth::SITE);
+        }
+        if go || (!search.ran && search.job.is_none()) {
+            start_shaders(search, false);
+        }
+        cx.small_label(cx.t("browse.modrinth_note"), area.x, row + BUTTON_H + 5.0, area.w, theme::FAINT);
+
+        let shaders = &self.contents.shaders;
+        let cards: Vec<Card> = self
+            .browse
+            .shaders
+            .results
+            .iter()
+            .map(|hit| Card {
+                project: hit.project_id.clone(),
+                title: hit.title.clone(),
+                version: String::new(),
+                api: hit.loaders(),
+                line: hit.description.clone(),
+                by: cx.tf("browse.by", &[&hit.author, &hit.downloads.to_string()]),
+                icon: hit.icon_url.clone().map_or(Icon::None, Icon::Url),
+                page: Some(hit.page()),
+                installed: shaders
+                    .iter()
+                    .any(|e| e.source.as_ref().is_some_and(|r| r.site == Site::Modrinth && r.project == hit.project_id)),
+            })
+            .collect();
+        let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
+        let search = &self.browse.shaders;
+        let state = (search.job.is_some(), search.appending, search.more, search.error.clone(), search.ran);
+        let mut scroll = std::mem::take(&mut self.browse.shaders.scroll);
+        let ask = self.cards(cx, textures, list, &cards, &mut scroll, state);
+        self.browse.shaders.scroll = scroll;
+        match ask {
+            Some(Ask::Install(i)) => {
+                let hit = self.browse.shaders.results[i].clone();
+                if let Some(dir) = self.folder(Kind::Shaders) {
+                    let job = modrinth::install(dir, hit.clone(), game.to_owned());
+                    self.browse.installing.push((hit.project_id, hit.title, job));
+                }
+            }
+            Some(Ask::More) => start_shaders(&mut self.browse.shaders, true),
+            Some(Ask::Page(url)) => melon_base::platform::open_url(&url),
+            None => {}
+        }
+    }
+
+    /// The instance's folder for `kind`, made if missing.
+    fn folder(&mut self, kind: Kind) -> Option<PathBuf> {
+        let dir = self.contents.game_dir.as_ref()?.join(kind.folder());
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => Some(dir),
+            Err(error) => {
+                self.warn(format!("{}: {error}", dir.display()));
+                None
+            }
+        }
+    }
+
+    /// The result list. `state` is (searching, adding a page, more to load, error, searched).
+    fn cards(
+        &mut self,
+        cx: &mut Cx,
+        textures: &mut Textures,
+        list: Rect,
+        cards: &[Card],
+        scroll: &mut Scroll,
+        state: (bool, bool, bool, Option<String>, bool),
+    ) -> Option<Ask> {
+        let (searching, appending, more, error, ran) = state;
+        cx.frame(list, theme::FIELD, theme::EDGE);
+        let inner = Rect::new(list.x + 1.0, list.y + 1.0, list.w - 2.0, list.h - 2.0);
+        let message = match (&error, searching && !appending, cards.is_empty() && ran && !searching) {
+            (Some(error), _, _) => Some((cx.tf("browse.failed", &[error]), theme::DANGER)),
+            (None, true, _) => Some((cx.t("browse.loading").to_owned(), theme::DIM)),
+            (None, false, true) => Some((cx.t("browse.nothing").to_owned(), theme::DIM)),
+            _ => None,
+        };
+        if let Some((text, color)) = message {
+            cx.paragraph(&text, inner.x + 8.0, inner.y + 10.0, inner.w - 16.0, color);
+            if cards.is_empty() || !appending {
+                return None;
+            }
+        }
+        let footer = if more || appending { MORE_H } else { 0.0 };
+        let content_h = cards.len() as f32 * ROW_H + footer;
+        let top = scroll.begin(cx, inner, content_h);
+        let mut ask = None;
+        for (i, card) in cards.iter().enumerate() {
+            let row = Rect::new(inner.x, top + i as f32 * ROW_H, inner.w - 3.0, ROW_H);
+            if row.bottom() < inner.y || row.y > inner.bottom() {
+                continue;
+            }
+            if cx.hot(row) {
+                cx.fill(row, theme::alpha(theme::HOVER, 0.5));
+            }
+            cx.fill(Rect::new(row.x + 6.0, row.bottom() - 1.0, row.w - 12.0, 1.0), theme::alpha(theme::EDGE, 0.6));
+            let icon = Rect::new(row.x + 6.0, row.y + (ROW_H - ICON) / 2.0, ICON, ICON);
+            draw_icon(cx, textures, &mut self.icons, &card.icon, &card.title, icon);
+            let mid = row.y + (ROW_H - BUTTON_H) / 2.0;
+            let install = Rect::new(row.right() - 84.0, mid, 78.0, BUTTON_H);
+            let running = self.browse.installing.iter().find(|(project, _, _)| *project == card.project);
+            let label = match running {
+                Some((_, _, job)) => job.fraction().map_or_else(|| cx.t("browse.downloading").to_owned(), |f| format!("{:.0} %", f * 100.0)),
+                None if card.installed => cx.t("browse.installed_tag").to_owned(),
+                None => cx.t("browse.install").to_owned(),
+            };
+            let btn = if card.installed || running.is_some() { Btn::NORMAL.enabled(false) } else { Btn::PRIMARY };
+            if cx.button(install, &label, btn) {
+                ask = Some(Ask::Install(i));
+            }
+            let mut text_right = install.x - 8.0;
+            if let Some(page) = &card.page {
+                let open = Rect::new(install.x - 6.0 - 50.0, mid, 50.0, BUTTON_H);
+                if cx.button(open, cx.t("browse.page"), Btn::NORMAL.small()) {
+                    ask = Some(Ask::Page(page.clone()));
+                }
+                text_right = open.x - 8.0;
+            }
+            let text_x = icon.right() + 8.0;
+            let text_w = text_right - text_x;
+            title_line(cx, (&card.title, &card.version, &card.api), text_x, row.y + 6.0, text_w, theme::TEXT);
+            cx.small_label(&card.line, text_x, row.y + 19.0, text_w, theme::DIM);
+            cx.small_label(&card.by, text_x, row.y + 29.0, text_w, theme::FAINT);
+        }
+        if footer > 0.0 {
+            let y = top + cards.len() as f32 * ROW_H + 5.0;
+            let rect = Rect::new(inner.x + (inner.w - 140.0) / 2.0, y, 140.0, BUTTON_H);
+            let label = if appending { cx.t("browse.loading") } else { cx.t("browse.more") };
+            if cx.button(rect, label, Btn::NORMAL.enabled(!searching)) {
+                ask = Some(Ask::More);
+            }
+        }
+        scroll.end(cx, inner, content_h);
+        ask
+    }
+}
+
+fn start_plugins(search: &mut Search<pumpkin::Plugin>, more: bool) {
+    let text = search.text();
+    let category = search.choice.checked_sub(1).map(|i| pumpkin::CATEGORIES[i]);
+    let page = if more { search.results.len() / pumpkin::PAGE + 1 } else { 1 };
+    search.start(more, move || {
+        let plugins = pumpkin::search(&text, category, page)?;
+        let more = plugins.len() == pumpkin::PAGE;
+        Ok((plugins, more))
+    });
+}
+
+fn start_shaders(search: &mut Search<modrinth::Hit>, more: bool) {
+    let text = search.text();
+    let index = modrinth::SORTS[search.choice].0;
+    let offset = if more { search.results.len() } else { 0 };
+    let game = search.game_only.then_some(melon_base::home::VERSION);
+    search.start(more, move || {
+        let results = modrinth::search(&text, index, offset, game)?;
+        let more = offset + results.hits.len() < results.total_hits;
+        Ok((results.hits, more))
+    });
+}

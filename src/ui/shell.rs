@@ -1,7 +1,7 @@
 //! The launcher window: the quick bar on top, instances on the left, the selected instance on
 //! the right, and the account and settings menus over them.
 
-use super::content_list::ContentList;
+use super::content::ContentMenu;
 use super::heads::Heads;
 use super::kit::icons;
 use super::kit::theme;
@@ -32,6 +32,8 @@ pub const TOPBAR_H: f32 = 36.0;
 pub const PAD: f32 = 6.0;
 const PLAY_W: f32 = 112.0;
 const ACCOUNT_W: f32 = 172.0;
+/// The selected instance's column on the right.
+const PANEL_W: f32 = 264.0;
 /// How long a second click confirms a delete.
 const CONFIRM: Duration = Duration::from_secs(3);
 /// How long a notice stays in the quick bar.
@@ -80,6 +82,8 @@ pub enum Page {
     Main,
     Accounts,
     Settings,
+    /// The selected instance's mods, plugins and shader packs.
+    Content,
 }
 
 /// What the launcher knows of a Microsoft account's saved session.
@@ -143,7 +147,7 @@ pub struct Shell {
     pub copied_at: Option<Instant>,
     pub grid_scroll: Scroll,
     pub side_scroll: Scroll,
-    pub content: ContentList,
+    pub content: ContentMenu,
     pub textures: Textures,
     pub settings_menu: SettingsMenu,
     pub account_scroll: Scroll,
@@ -248,7 +252,7 @@ impl Shell {
             copied_at: None,
             grid_scroll: Scroll::default(),
             side_scroll: Scroll::default(),
-            content: ContentList::default(),
+            content: ContentMenu::new(home),
             textures: Textures::default(),
             account_scroll: Scroll::default(),
             javas: None,
@@ -548,7 +552,7 @@ impl Shell {
         self.topbar(cx, status, &mut out);
         let body_y = TOPBAR_H + PAD;
         let body_h = (cx.height() - body_y - PAD).max(40.0);
-        let grid_w = (cx.width() * 0.36).clamp(190.0, 300.0).floor();
+        let grid_w = (cx.width() - PANEL_W - 3.0 * PAD).max(190.0).floor();
         let grid = Rect::new(PAD, body_y, grid_w, body_h);
         let panel_x = grid.right() + PAD;
         let panel = Rect::new(panel_x, body_y, (cx.width() - panel_x - PAD).max(40.0), body_h);
@@ -567,6 +571,7 @@ impl Shell {
             match self.page {
                 Page::Accounts => self.account_menu(cx, sheet, status, &mut out),
                 Page::Settings => self.settings_page(cx, sheet, status, &mut out),
+                Page::Content => self.content_menu(cx, sheet),
                 Page::Main => {}
             }
         }

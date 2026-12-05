@@ -85,7 +85,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -633,7 +633,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1045,10 +1045,21 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "tiff",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -1181,7 +1192,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cde48f36530cbd91b65f050101e6c056d6eb743cea2a8f0f19beef69c6742ff8"
 dependencies = [
  "scopeguard",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1332,7 +1343,7 @@ dependencies = [
 [[package]]
 name = "melon-base"
 version = "0.1.2"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#7b6ac8eef824f84eea5fd2c06789c9dbd62d4806"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#6edf1bffae34ba4ee002b1c9b7140b8a4fb37cbb"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1359,13 +1370,14 @@ dependencies = [
 
 [[package]]
 name = "melon-launcher"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "automatix",
  "image",
  "junction",
  "melon-base",
+ "melon-services",
  "minisign",
  "minisign-verify",
  "open",
@@ -1377,6 +1389,19 @@ dependencies = [
  "uuid",
  "winit",
  "zip",
+]
+
+[[package]]
+name = "melon-services"
+version = "0.13.0+mc26.3"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#6edf1bffae34ba4ee002b1c9b7140b8a4fb37cbb"
+dependencies = [
+ "melon-base",
+ "miraculix",
+ "serde",
+ "serde_json",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]
@@ -1440,7 +1465,7 @@ checksum = "c694162e7d013a45f0f7d6457d299059b181b49df3d3f80883443f28c430acc1"
 dependencies = [
  "libc",
  "raw-cpuid",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1865,7 +1890,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2188,7 +2213,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3104,7 +3129,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,6 +1,5 @@
-//! The right half: the selected instance. Head and actions on top, then two columns: what the
-//! instance is (version, folders, statistics, sharing) and what is in it (mods, plugins,
-//! shader packs).
+//! The right column: the selected instance. Head and actions on top, then what is in it (buttons
+//! that open the content menu) and what it is (version, folders, statistics, sharing).
 
 use super::instance_grid::icon_key;
 use super::kit::icons;
@@ -8,13 +7,15 @@ use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, GAP};
 use super::shell::{Action, Page, Purpose, Shell, Status};
 use crate::catalog;
+use crate::content::Kind as ContentKind;
 use crate::play::PlayState;
 use crate::store::shared::{self, Kind};
 use crate::store::instances::{self, Engine, Instance, LOCAL_VERSION};
 use super::kit::Rect;
 
 const HEAD_H: f32 = 48.0;
-const SIDE_W: f32 = 178.0;
+/// A content button's row.
+const CONTENT_ROW: f32 = 24.0;
 const ROW: f32 = 18.0;
 const MEMORY_STEPS: [u32; 6] = [1024, 2048, 3072, 4096, 6144, 8192];
 /// Folders an instance has buttons for: text key and path under the instance.
@@ -57,12 +58,8 @@ impl Shell {
 
         let top = area.y + HEAD_H + 7.0;
         let height = area.bottom() - 7.0 - top;
-        let side_w = SIDE_W.min((area.w - 24.0) * 0.5);
-        let side = Rect::new(area.x + 8.0, top, side_w, height);
-        let content_x = side.right() + 8.0;
-        let content = Rect::new(content_x, top, area.right() - 8.0 - content_x, height);
+        let side = Rect::new(area.x + 8.0, top, area.w - 16.0, height);
         self.side_column(cx, side, &instance, status);
-        self.content_column(cx, content);
     }
 
     fn panel_head(&mut self, cx: &mut Cx, head: Rect, instance: &Instance, status: &Status, out: &mut Vec<Action>) {
@@ -153,15 +150,17 @@ impl Shell {
         }
     }
 
-    /// The narrow column: version or Java, folders, statistics, sharing, managing.
+    /// The column: content, version or Java, folders, statistics, sharing, managing.
     fn side_column(&mut self, cx: &mut Cx, area: Rect, instance: &Instance, status: &Status) {
         let java_h = if instance.is_java() { 122.0 } else { 54.0 };
-        let content_h = java_h + 8.0 + (11.0 + 4.0 * ROW + 8.0) + (11.0 + 36.0 + 8.0) + (11.0 + 7.0 * ROW + 8.0) + (11.0 + 3.0 * ROW + 4.0);
+        let content_h = (11.0 + 3.0 * CONTENT_ROW + 8.0) + java_h + 8.0 + (11.0 + 4.0 * ROW + 8.0) + (11.0 + 36.0 + 8.0) + (11.0 + 7.0 * ROW + 8.0) + (11.0 + 3.0 * ROW + 4.0);
         let mut scroll = std::mem::take(&mut self.side_scroll);
         let mut y = scroll.begin(cx, area, content_h);
         let (x, w) = (area.x, area.w - 5.0);
         let locked = status.busy || status.running == Some(instance.id.as_str());
 
+        y = self.content_block(cx, x, y, w);
+        y += 8.0;
         y = if instance.is_java() {
             self.java_block(cx, x, y, w, instance, locked)
         } else {
@@ -240,6 +239,37 @@ impl Shell {
 
         scroll.end(cx, area, content_h);
         self.side_scroll = scroll;
+    }
+
+    /// Buttons that open the content menu on mods, plugins or shader packs, with their counts.
+    fn content_block(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32) -> f32 {
+        let mut y = cx.section(cx.t("panel.content"), x, y, w);
+        let rust_missing = self.rust_missing();
+        let kinds = [
+            (ContentKind::Mods, "content.mods"),
+            (ContentKind::Plugins, "content.plugins"),
+            (ContentKind::Shaders, "content.shaders"),
+        ];
+        for (kind, key) in kinds {
+            let rect = Rect::new(x, y, w, CONTENT_ROW - 3.0);
+            if cx.button(rect, "", Btn::NORMAL) {
+                self.content.open(kind);
+                self.page = Page::Content;
+            }
+            let text_y = rect.y + (rect.h - 8.0) / 2.0;
+            cx.label(cx.t(key), rect.x + 8.0, text_y, rect.w - 70.0, theme::TEXT);
+            let (chevron_w, chevron_h) = icons::size(icons::CHEVRON_RIGHT);
+            cx.icon(icons::CHEVRON_RIGHT, rect.right() - 8.0 - chevron_w, rect.y + (rect.h - chevron_h) / 2.0, theme::DIM);
+            let count = self.content.count(kind).to_string();
+            let count_x = rect.right() - 14.0 - chevron_w - cx.text_width(&count);
+            cx.text(&count, count_x, text_y, theme::DIM);
+            if rust_missing && kind == ContentKind::Mods {
+                cx.text("!", count_x - 12.0, text_y, theme::WARN);
+                cx.tooltip(rect, cx.t("content.rust_needed"));
+            }
+            y += CONTENT_ROW;
+        }
+        y
     }
 
     /// A Melon instance's client version and engine.

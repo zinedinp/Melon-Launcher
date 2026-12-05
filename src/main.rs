@@ -4,16 +4,16 @@
 mod authlib;
 mod catalog;
 mod cdn;
+mod content;
 mod java_play;
 mod lang;
 mod launcher;
-mod mods;
-mod shaders;
 mod play;
 mod self_update;
 mod store;
 mod toolchain;
 mod ui;
+mod web;
 
 fn main() -> anyhow::Result<()> {
     let validation = std::env::args().any(|a| a == "--vulkan-validation");

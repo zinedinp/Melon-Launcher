@@ -1,0 +1,41 @@
+{
+ "hits": [
+  {
+   "project_id": "HVnmMxH1",
+   "project_type": "shader",
+   "slug": "complementary-reimagined",
+   "author": "EminGT",
+   "title": "Complementary Shaders - Reimagined",
+   "description": "Preserving the elements of Minecraft with exceptional quality, detail, and performance.",
+   "categories": [
+    "atmosphere",
+    "bloom",
+    "cartoon",
+    "colored-lighting",
+    "fantasy",
+    "foliage",
+    "high",
+    "iris",
+    "low",
+    "medium",
+    "optifine",
+    "pbr",
+    "potato",
+    "reflections",
+    "shadows",
+    "vanilla-like"
+   ],
+   "downloads": 74871983,
+   "icon_url": "https://cdn.modrinth.com/data/HVnmMxH1/79cb7c8123bbc54945305b2ebad6b8881efdf5f8_96.webp",
+   "latest_version": "fokAwHpM",
+   "versions": [
+    "26.1.2",
+    "26.2",
+    "26.3"
+   ]
+  }
+ ],
+ "offset": 0,
+ "limit": 1,
+ "total_hits": 423
+}

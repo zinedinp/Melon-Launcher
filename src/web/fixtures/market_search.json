@@ -1,0 +1,28 @@
+[
+ {
+  "id": 227,
+  "name": "PumpkinEssentials",
+  "version": "0.2.3-beta.1",
+  "api_version": "0.1.0",
+  "category": "Utilities",
+  "type": "free",
+  "price": 0.0,
+  "downloads": 0,
+  "dev_name": "Skitaru",
+  "preview_url": "https://assets.pumpkinmc.org/icons/ae81d1409fabfe086ac4c0ba0df2dc13f0fbbcba7cccccc6c6dff76bca75ae06.webp",
+  "public_id": "QHEt756c"
+ },
+ {
+  "id": 224,
+  "name": "EssentialsPumpkinX",
+  "version": "0.1.0",
+  "api_version": "0.1.0",
+  "category": "Utilities",
+  "type": "free",
+  "price": 0.0,
+  "downloads": 0,
+  "dev_name": "makygero",
+  "preview_url": "https://assets.pumpkinmc.org/icons/4ed73bbba3b2ffaddd24f36baa9030b53338fd89642d693b925447e454c2ce71.webp",
+  "public_id": "P7X7ozXE"
+ }
+]

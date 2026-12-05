@@ -303,21 +303,40 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Downloads `url` to `dest` and checks its SHA-256 against `expected` (hex).
 pub fn download_verified(
     url: &str,
     dest: &Path,
     expected: &str,
     progress: &dyn Fn(Progress),
 ) -> Result<(), String> {
-    let response = ureq::get(url)
-        .header("User-Agent", UA)
+    download_checked::<Sha256>(url, UA, dest, Some(expected), progress)
+}
+
+/// Downloads `url` to `dest` through a `.part` file; with `expected`, the hex digest `D` of the
+/// bytes has to match it. A refusal carries the start of the server's answer.
+pub fn download_checked<D: Digest>(
+    url: &str,
+    user_agent: &str,
+    dest: &Path,
+    expected: Option<&str>,
+    progress: &dyn Fn(Progress),
+) -> Result<(), String> {
+    let mut response = ureq::get(url)
+        .header("User-Agent", user_agent)
         .config()
         .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        .http_status_as_error(false)
         .build()
         .call()
         .map_err(|e| e.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("http {}", response.status()));
+        let text = response.body_mut().read_to_string().unwrap_or_default();
+        let text: String = text.trim().chars().take(160).collect();
+        return Err(match text.is_empty() || text.starts_with('<') {
+            true => format!("http {}", response.status()),
+            false => format!("http {}: {text}", response.status()),
+        });
     }
     let total = response.body().content_length();
     if let Some(parent) = dest.parent() {
@@ -328,7 +347,7 @@ pub fn download_verified(
         let mut reader = response.into_body().into_reader();
         let mut file =
             std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        let mut hasher = Sha256::new();
+        let mut hasher = D::new();
         let mut buf = [0u8; 64 * 1024];
         let mut done = 0u64;
         let mut last_report = 0u64;
@@ -352,8 +371,10 @@ pub fn download_verified(
         file.flush()
             .map_err(|e| format!("{}: {e}", part.display()))?;
         let have = hex(hasher.finalize().as_ref());
-        if have != expected {
-            return Err(format!("sha256 mismatch (got {have})"));
+        if let Some(expected) = expected
+            && !have.eq_ignore_ascii_case(expected)
+        {
+            return Err(format!("hash mismatch (got {have})"));
         }
         Ok(())
     })();

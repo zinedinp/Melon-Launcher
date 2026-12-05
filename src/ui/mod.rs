@@ -1,7 +1,7 @@
 //! The launcher window's contents.
 
 mod account_menu;
-mod content_list;
+mod content;
 mod controllers;
 pub mod heads;
 mod instance_grid;
