@@ -10,7 +10,8 @@ pub enum Kind {
     UnusedVersion,
     /// Extracted assets of a Minecraft version nothing plays.
     OldAssets,
-    HeadsCache,
+    /// Skins the launcher and the client keep; fetched again when needed.
+    SkinCache,
     /// Extracted and compiled mods; rebuilt on the next start.
     ModCache,
     /// Unpacked Java natives; unpacked again on the next start.
@@ -112,9 +113,9 @@ pub fn scan(home: &Path, settings: &Settings, latest: Option<&str>) -> Vec<Item>
         }
     }
 
-    let heads = home.join("cache").join("heads");
-    if heads.is_dir() {
-        add(Kind::HeadsCache, String::new(), heads);
+    let skins = melon_base::auth::skin::cache::dir(home);
+    if skins.is_dir() {
+        add(Kind::SkinCache, String::new(), skins);
     }
     for instance in &instances {
         let cache = instance.path.join("mods").join(".cache");

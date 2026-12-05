@@ -1274,18 +1274,18 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "majestix-core"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abd5fbd1c98741eb8869cfb2aa63626319ecdaaa2c96e4acf7e1d5c26a530292"
+checksum = "f6ed01a6facffe59ae81be3f6011bd20cee0f61d29a19360a069ddc1ce9e0223"
 dependencies = [
  "numerobis",
 ]
 
 [[package]]
 name = "majestix-gl"
-version = "0.3.0"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc8cae9d6bbc6cf9340030d8e1cb239bc52b45b8a608468838e905a99bed6dd1"
+checksum = "1bf57e1d0c41aecede0bf227240493a4a9559081e5dc079fc73d52eb6e4b71fb"
 dependencies = [
  "glow",
  "majestix-core",
@@ -1294,9 +1294,9 @@ dependencies = [
 
 [[package]]
 name = "majestix-vk"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbdb2380f3f11bfa40e84e6bd8e3271ee657a7deb8ac6baefcbaa9fe42667714"
+checksum = "64a444bb34a0250031788af305f2daaf5ad75aba81cbe56bc4241b267c42697d"
 dependencies = [
  "ash",
  "ash-window",
@@ -1332,6 +1332,7 @@ dependencies = [
 [[package]]
 name = "melon-base"
 version = "0.1.2"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#7b6ac8eef824f84eea5fd2c06789c9dbd62d4806"
 dependencies = [
  "anyhow",
  "arboard",

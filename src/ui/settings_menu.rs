@@ -130,7 +130,7 @@ fn kind_key(kind: cleanup::Kind) -> &'static str {
     match kind {
         cleanup::Kind::UnusedVersion => "cleanup.version",
         cleanup::Kind::OldAssets => "cleanup.assets",
-        cleanup::Kind::HeadsCache => "cleanup.heads",
+        cleanup::Kind::SkinCache => "cleanup.skins",
         cleanup::Kind::ModCache => "cleanup.mod_cache",
         cleanup::Kind::Natives => "cleanup.natives",
         cleanup::Kind::Partial => "cleanup.partial",

@@ -1,35 +1,28 @@
-//! The faces of Microsoft accounts: their skin's head, fetched in the background and cached.
+//! The faces of Microsoft accounts: their skin's head, from the skin cache shared with the client.
 //! Offline profiles and accounts whose skin cannot be fetched show an initial instead.
 
-use image::RgbaImage;
 use melon_base::auth::accounts::Account;
-use melon_base::auth::skin::{self, SkinSource};
+use melon_base::auth::skin::{self, SkinSource, cache::SkinCache};
 use melon_base::gfx::{Renderer2d, TextureId};
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, SystemTime};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
 
-/// How long a fetched head is used before the skin is asked for again.
-const FRESH: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a fetched skin is used before the profile is asked for again.
+const FRESH: Duration = Duration::from_hours(24);
 
 pub struct Heads {
     textures: HashMap<String, TextureId>,
-    requested: HashSet<String>,
-    sender: Sender<(String, Option<RgbaImage>)>,
-    arrived: Receiver<(String, Option<RgbaImage>)>,
-    cache: PathBuf,
+    skins: SkinCache<String>,
 }
 
 impl Heads {
     pub fn new(launcher_dir: &Path) -> Self {
-        let (sender, arrived) = channel();
+        // Heads were kept flat before the cache held whole skins.
+        let _ = std::fs::remove_dir_all(launcher_dir.join("cache").join("heads"));
         Self {
             textures: HashMap::new(),
-            requested: HashSet::new(),
-            sender,
-            arrived,
-            cache: launcher_dir.join("cache").join("heads"),
+            skins: SkinCache::new(skin::cache::dir(launcher_dir), FRESH),
         }
     }
 
@@ -40,60 +33,23 @@ impl Heads {
 
     /// Takes in the faces that arrived and asks for those still missing.
     pub fn update(&mut self, accounts: &[Account], renderer: &mut Renderer2d) {
-        while let Ok((key, head)) = self.arrived.try_recv() {
-            self.upload(renderer, key, head);
-        }
+        let Self { textures, skins } = self;
+        skins.poll(|key, skin| {
+            let head = skin.and_then(|skin| skin::head_from_skin(&skin.image));
+            if let Some(texture) = head.and_then(|head| renderer.load_texture(&head).ok()) {
+                textures.insert(key.clone(), texture);
+            }
+        });
         for account in accounts {
-            let (source, file_name) = match account {
-                Account::Microsoft(stored) => (SkinSource::mojang(), format!("{}.png", stored.uuid)),
-                Account::Alternative(stored) => (
-                    SkinSource::of(&stored.provider),
-                    format!("{}-{}.png", stored.provider.host(), stored.uuid),
-                ),
+            let source = match account {
+                Account::Microsoft(_) => SkinSource::mojang(),
+                Account::Alternative(stored) => SkinSource::of(&stored.provider),
                 Account::Offline { .. } => continue,
             };
             let key = account.key();
-            if !self.requested.insert(key.clone()) {
-                continue;
-            }
-            let file = self.cache.join(file_name);
-            match fresh_cache(&file) {
-                Some(head) => self.upload(renderer, key, Some(head)),
-                None => self.fetch(key, account.uuid(), source, file),
+            if !skins.contains(&key) {
+                skins.request(key, &source, &account.uuid());
             }
         }
     }
-
-    fn upload(&mut self, renderer: &mut Renderer2d, key: String, head: Option<RgbaImage>) {
-        if let Some(texture) = head.and_then(|head| renderer.load_texture(&head).ok()) {
-            self.textures.insert(key, texture);
-        }
-    }
-
-    fn fetch(&self, key: String, uuid: String, source: SkinSource, file: PathBuf) {
-        let sender = self.sender.clone();
-        std::thread::spawn(move || {
-            let head = match skin::fetch_head_from(&source, &uuid) {
-                Ok(head) => {
-                    if let Some(dir) = file.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = head.save(&file);
-                    Some(head)
-                }
-                Err(_) => image::open(&file).ok().map(|image| image.to_rgba8()),
-            };
-            let _ = sender.send((key, head));
-        });
-    }
-}
-
-/// The cached head, if it is younger than [`FRESH`].
-fn fresh_cache(file: &Path) -> Option<RgbaImage> {
-    let age = SystemTime::now()
-        .duration_since(std::fs::metadata(file).ok()?.modified().ok()?)
-        .ok()?;
-    (age < FRESH)
-        .then(|| image::open(file).ok().map(|image| image.to_rgba8()))
-        .flatten()
 }
