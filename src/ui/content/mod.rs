@@ -4,10 +4,12 @@
 mod browse;
 mod export;
 mod rows;
+mod tabs;
 
 use super::kit::icons;
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, Rect, Scroll};
+use tabs::Segment;
 use super::shell::Shell;
 use super::textures::{self, Textures};
 use crate::content::hashes::{Hash, Hashes};
@@ -18,8 +20,6 @@ use std::time::{Duration, Instant};
 
 /// How long a note under the tabs stays.
 const NOTE: Duration = Duration::from_secs(4);
-const TAB_W: f32 = 96.0;
-const VIEW_W: f32 = 82.0;
 
 /// What a tab shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,19 +162,22 @@ impl Shell {
 
         let x = body.x + 8.0;
         let mut y = body.y + 8.0;
-        for (i, kind) in Kind::ALL.into_iter().enumerate() {
-            let rect = Rect::new(x + i as f32 * (TAB_W + 2.0), y, TAB_W, BUTTON_H);
-            let label = format!("{} {}", cx.t(kind_key(kind)), menu.count(kind));
-            if cx.button(rect, &label, Btn::GHOST.selected(menu.kind == kind)) && menu.kind != kind {
-                menu.kind = kind;
-                menu.scroll.reset();
-                if menu.view == View::Export && kind != Kind::Mods {
-                    menu.view = View::Installed;
-                }
+        let right = body.right() - 8.0;
+        let side = 2.0 * BUTTON_H + 10.0;
+        let kinds: Vec<Segment> = Kind::ALL
+            .into_iter()
+            .map(|kind| Segment { label: cx.t(kind_key(kind)), count: Some(menu.count(kind)), selected: menu.kind == kind })
+            .collect();
+        let row = Rect::new(x + side, y, right - x - 2.0 * side, tabs::KIND_H);
+        if let Some(i) = tabs::kind_bar(cx, row, &kinds) {
+            menu.kind = Kind::ALL[i];
+            menu.scroll.reset();
+            if menu.view == View::Export && menu.kind != Kind::Mods {
+                menu.view = View::Installed;
             }
         }
-        let right = body.right() - 8.0;
-        let open = Rect::new(right - BUTTON_H, y, BUTTON_H, BUTTON_H);
+        let button_y = y + (tabs::KIND_H - BUTTON_H) / 2.0;
+        let open = Rect::new(right - BUTTON_H, button_y, BUTTON_H, BUTTON_H);
         if cx.button(open, "", Btn::NORMAL.icon(icons::FOLDER))
             && let Some(dir) = &menu.contents.game_dir
         {
@@ -183,33 +186,32 @@ impl Shell {
             melon_base::platform::open_dir(&folder);
         }
         cx.tooltip(open, cx.t("content.open_folder"));
-        let reload = Rect::new(open.x - 2.0 - BUTTON_H, y, BUTTON_H, BUTTON_H);
+        let reload = Rect::new(open.x - 2.0 - BUTTON_H, button_y, BUTTON_H, BUTTON_H);
         if cx.button(reload, "", Btn::GHOST.icon(icons::UPDATE)) {
             menu.contents.reload();
         }
         cx.tooltip(reload, cx.t("content.reload"));
 
-        y += BUTTON_H + 6.0;
+        y += tabs::KIND_H + 6.0;
         let mut views = vec![(View::Installed, "content.installed"), (View::Browse, "content.browse")];
         if menu.kind == Kind::Mods {
             views.push((View::Export, "content.export"));
         }
-        for (i, (view, key)) in views.into_iter().enumerate() {
-            let rect = Rect::new(x + i as f32 * (VIEW_W + 2.0), y, VIEW_W, BUTTON_H - 2.0);
-            if cx.button(rect, cx.t(key), Btn::GHOST.small().selected(menu.view == view)) {
-                menu.view = view;
-            }
+        let segments: Vec<Segment> =
+            views.iter().map(|(view, key)| Segment { label: cx.t(key), count: None, selected: menu.view == *view }).collect();
+        let (picked, start) = tabs::view_bar(cx, Rect::new(x, y, right - x, tabs::VIEW_H), &segments);
+        if let Some(i) = picked {
+            menu.view = views[i].0;
         }
         if let Some((text, warn, at)) = &menu.note {
             if at.elapsed() < NOTE {
                 let color = if *warn { theme::DANGER } else { theme::ACCENT };
-                let from = x + 3.0 * (VIEW_W + 2.0) + 8.0;
-                cx.small_label(text, from, y + 5.0, right - from, color);
+                cx.small_label(text, x, y + 5.0, start - x - 8.0, color);
             } else {
                 menu.note = None;
             }
         }
-        y += BUTTON_H + 4.0;
+        y += tabs::VIEW_H + 2.0;
         cx.fill(Rect::new(body.x + 1.0, y, body.w - 2.0, 1.0), theme::EDGE);
         y += 8.0;
         let area = Rect::new(x, y, right - x, body.bottom() - 8.0 - y);

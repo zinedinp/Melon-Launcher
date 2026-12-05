@@ -4,12 +4,15 @@ use super::kit::theme::{self, Color};
 use super::kit::{Cx, Rect};
 use melon_base::prepare::hashes::Verdict;
 use melon_base::prepare::{self, Found};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
+use std::time::SystemTime;
 
 /// What checking the jar against the official hash found.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HashStatus {
+    /// Looking for a jar on this machine.
+    Searching,
     Idle,
     Checking,
     Match,
@@ -17,50 +20,113 @@ pub enum HashStatus {
     Unknown,
 }
 
+/// What the search and hash thread found, as it goes.
+enum Update {
+    Found(Option<Found>),
+    Hashed(Option<String>),
+    Verdict(Verdict),
+}
+
 pub struct JarSource {
     pub found: Option<Found>,
     pub hash: HashStatus,
-    hash_rx: Option<Receiver<Verdict>>,
+    /// The jar's SHA-1, once hashed.
+    sha1: Option<String>,
+    /// The assets were extracted from another jar or by another version.
+    stale: bool,
+    /// The assets folder and its marker's time `stale` was worked out for.
+    stale_for: Option<(PathBuf, Option<SystemTime>)>,
+    rx: Option<Receiver<Update>>,
 }
 
 impl JarSource {
-    /// Looks for a client jar on this machine.
+    /// Looks for a client jar on this machine, off the window's thread.
     pub fn scan(home: &Path) -> Self {
         let mut jar = Self {
             found: None,
-            hash: HashStatus::Idle,
-            hash_rx: None,
+            hash: HashStatus::Searching,
+            sha1: None,
+            stale: false,
+            stale_for: None,
+            rx: None,
         };
-        jar.set(prepare::scan(home));
+        let home = home.to_path_buf();
+        jar.start(move || prepare::scan(&home));
         jar
     }
 
-    /// The jar changed: checks it against the official hash.
+    /// The jar changed: hashes it and checks it against the official hash.
     pub fn set(&mut self, found: Option<Found>) {
-        let sha1 = found.as_ref().and_then(|f| prepare::sha1_file(&f.jar));
-        self.found = found;
-        self.hash_rx = None;
+        self.found = found.clone();
         self.hash = HashStatus::Idle;
-        if let Some(sha1) = sha1 {
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(prepare::hashes::verify(melon_base::home::VERSION, &sha1));
-            });
-            self.hash_rx = Some(rx);
-            self.hash = HashStatus::Checking;
+        self.start(move || found);
+    }
+
+    /// Searches with `find`, then hashes and verifies what it found, on another thread.
+    fn start(&mut self, find: impl FnOnce() -> Option<Found> + Send + 'static) {
+        self.sha1 = None;
+        self.stale_for = None;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let found = find();
+            let jar = found.as_ref().map(|found| found.jar.clone());
+            if tx.send(Update::Found(found)).is_err() {
+                return;
+            }
+            let sha1 = jar.and_then(|jar| prepare::sha1_file(&jar));
+            if tx.send(Update::Hashed(sha1.clone())).is_err() {
+                return;
+            }
+            if let Some(sha1) = sha1 {
+                let _ = tx.send(Update::Verdict(prepare::hashes::verify(melon_base::home::VERSION, &sha1)));
+            }
+        });
+        self.rx = Some(rx);
+    }
+
+    /// Takes in what the thread found so far.
+    pub fn poll(&mut self) {
+        let Some(rx) = &self.rx else {
+            return;
+        };
+        let updates: Vec<Update> = rx.try_iter().collect();
+        for update in updates {
+            match update {
+                Update::Found(found) => {
+                    self.found = found;
+                    self.hash = HashStatus::Idle;
+                }
+                Update::Hashed(sha1) => {
+                    self.hash = if sha1.is_some() { HashStatus::Checking } else { HashStatus::Idle };
+                    self.sha1 = sha1;
+                    self.stale_for = None;
+                }
+                Update::Verdict(verdict) => {
+                    self.rx = None;
+                    self.hash = match verdict {
+                        Verdict::Match => HashStatus::Match,
+                        Verdict::Mismatch { .. } => HashStatus::Mismatch,
+                        Verdict::Unknown | Verdict::Offline => HashStatus::Unknown,
+                    };
+                }
+            }
         }
     }
 
-    /// Takes in the hash check's answer.
-    pub fn poll(&mut self) {
-        if let Some(verdict) = self.hash_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.hash_rx = None;
-            self.hash = match verdict {
-                Verdict::Match => HashStatus::Match,
-                Verdict::Mismatch { .. } => HashStatus::Mismatch,
-                Verdict::Unknown | Verdict::Offline => HashStatus::Unknown,
-            };
+    /// The assets in `assets` were extracted from another jar or by another version. Worked
+    /// out again only when the jar's hash or the folder's marker changed.
+    pub fn stale(&mut self, assets: &Path) -> bool {
+        if self.sha1.is_none() {
+            return false;
         }
+        let marker = melon_base::home::prepared_marker(assets);
+        let stamp = std::fs::metadata(&marker).and_then(|meta| meta.modified()).ok();
+        let key = (assets.to_path_buf(), stamp);
+        if self.stale_for.as_ref() != Some(&key) {
+            self.stale = prepare::is_stale_for(assets, self.sha1.as_deref());
+            self.stale_for = Some(key);
+        }
+        self.stale
     }
 
     /// Not a jar Mojang shipped: extracting from it is blocked.
@@ -71,6 +137,7 @@ impl JarSource {
     fn hash_line(&self) -> Option<(&'static str, Color)> {
         match self.hash {
             HashStatus::Idle => None,
+            HashStatus::Searching => Some(("assets.searching", theme::DIM)),
             HashStatus::Checking => Some(("assets.hash_checking", theme::DIM)),
             HashStatus::Match => Some(("assets.hash_ok", theme::ACCENT)),
             HashStatus::Mismatch => Some(("assets.hash_bad", theme::DANGER)),
@@ -82,6 +149,10 @@ impl JarSource {
     /// below it.
     pub fn draw(&self, cx: &mut Cx, x: f32, y: f32, w: f32, missing: &str) -> f32 {
         let Some(found) = &self.found else {
+            if self.hash == HashStatus::Searching {
+                cx.small_label(cx.t("assets.searching"), x, y, w, theme::DIM);
+                return y + 23.0;
+            }
             return y + cx.paragraph(missing, x, y, w, theme::WARN) + 14.0;
         };
         cx.label(&found.label, x, y, w, theme::TEXT);

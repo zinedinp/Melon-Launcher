@@ -12,6 +12,8 @@ use crate::play::PlayState;
 use crate::store::shared::{self, Kind};
 use crate::store::instances::{self, Engine, Instance, LOCAL_VERSION};
 use super::kit::Rect;
+use super::picker::Pick;
+use std::path::Path;
 
 const HEAD_H: f32 = 48.0;
 /// A content button's row.
@@ -121,6 +123,7 @@ impl Shell {
         } else {
             (cx.tf("panel.melon_line", &[&self.version_label(cx, instance)]), theme::ACCENT)
         };
+        let engine = cx.fit(&engine, text_w / super::kit::SMALL);
         let w = cx.small(&engine, text_x, head.y + 24.0, color);
         if let Some(group) = &instance.group {
             let group = cx.tf("panel.group_line", &[group]);
@@ -128,13 +131,24 @@ impl Shell {
         }
     }
 
-    /// Asks for a PNG and makes it the instance's icon.
+    /// Asks for a PNG to make the instance's icon; [`Shell::picked`] takes the answer.
     fn change_icon(&mut self, cx: &Cx, instance: &Instance) {
-        if let Some(png) = melon_base::platform::pick_file(cx.t("panel.change_icon"), "png") {
-            let set = instances::set_icon(instance, &png);
-            if self.report(set).is_some() {
-                self.textures.forget(&icon_key(instance));
-            }
+        self.picker.file(Pick::InstanceIcon(instance.id.clone()), cx.t("panel.change_icon"), "png");
+    }
+
+    /// Makes `png` the icon of the instance with this id.
+    pub(super) fn set_instance_icon(&mut self, id: &str, png: &Path) {
+        let Some(instance) = self.instances.iter().find(|i| i.id == id).cloned() else {
+            melon_base::warn!("icon: no instance {id}");
+            return;
+        };
+        let set = instances::set_icon(&instance, png);
+        if let Err(error) = &set {
+            melon_base::warn!("icon: {} not set from {}: {error}", instance.icon_path().display(), png.display());
+        }
+        if self.report(set).is_some() {
+            melon_base::info!("icon: {} set", instance.icon_path().display());
+            self.textures.forget(&icon_key(&instance));
         }
     }
 
@@ -369,8 +383,10 @@ impl Shell {
             let path = match index {
                 0 => Some(None),
                 i if i <= runtimes.len() => Some(Some(runtimes[i - 1].path.display().to_string())),
-                _ => melon_base::platform::pick_file(cx.t("java.browse"), if cfg!(windows) { "exe" } else { "*" })
-                    .map(|p| Some(p.display().to_string())),
+                _ => {
+                    self.picker.file(Pick::InstanceJava(instance.id.clone()), cx.t("java.browse"), if cfg!(windows) { "exe" } else { "*" });
+                    None
+                }
             };
             if let Some(path) = path {
                 let set = instances::set_java_path(&self.home, &instance.id, path);

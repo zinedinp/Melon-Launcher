@@ -52,9 +52,9 @@ fn bounded(image: image::DynamicImage) -> RgbaImage {
     }
 }
 
-/// A PNG file as an icon.
+/// A picture file as an icon, its format told by its bytes.
 pub fn png_file(path: &Path) -> Option<RgbaImage> {
-    image::open(path).ok().map(bounded)
+    image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok().map(bounded)
 }
 
 /// A file in any format the `image` crate knows, told by its bytes, as an icon.

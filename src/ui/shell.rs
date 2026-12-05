@@ -7,6 +7,7 @@ use super::kit::icons;
 use super::kit::theme;
 use super::kit::{self, BUTTON_H, Btn, Cx, GAP, Scroll};
 use super::login::Outcome;
+use super::picker::{Pick, Picker};
 use super::provider_login::{self, ProviderDialog};
 use super::rust_guide::RustCheck;
 use super::settings_menu::SettingsMenu;
@@ -161,6 +162,8 @@ pub struct Shell {
     pub rust: RustCheck,
     /// The Rust install guide is open.
     pub rust_guide: bool,
+    /// The native file dialog, open on its own thread.
+    pub picker: Picker,
 }
 
 /// What a line in the quick bar opens when clicked.
@@ -260,6 +263,7 @@ impl Shell {
             provider_dialog: None,
             rust: RustCheck::default(),
             rust_guide: false,
+            picker: Picker::default(),
         };
         shell.reload();
         shell
@@ -522,8 +526,11 @@ impl Shell {
         if self.checked_at.elapsed() >= RECHECK {
             self.recheck();
         }
+        if let Some((pick, path)) = self.picker.poll() {
+            self.picked(pick, &path);
+        }
         let mut out = Vec::new();
-        let free = !modal && !cx.popup.is_open();
+        let free = !modal && !cx.popup.is_open() && !self.picker.is_open();
         // What opens in this frame reacts from the next one on: the press that opened it is
         // not its own.
         let (page_was_open, prompt_was_open) = (self.page != Page::Main, self.prompt.is_some());
@@ -541,6 +548,7 @@ impl Shell {
                 self.prompt_dialog(cx);
             }
             self.provider_frame(cx, free && dialog_was_open);
+            self.picker_shade(cx);
             return out;
         }
 
@@ -586,7 +594,33 @@ impl Shell {
             self.prompt_dialog(cx);
         }
         self.provider_frame(cx, free && dialog_was_open);
+        self.picker_shade(cx);
         out
+    }
+
+    /// Uses what a file dialog picked.
+    fn picked(&mut self, pick: Pick, path: &Path) {
+        match pick {
+            Pick::InstanceIcon(id) => self.set_instance_icon(&id, path),
+            Pick::InstanceJava(id) => {
+                let set = instances::set_java_path(&self.home, &id, Some(path.display().to_string()));
+                self.report(set);
+                self.reload();
+            }
+            Pick::DefaultJava => self.set_default_java(path),
+            Pick::AssetsJar => self.settings_menu.jar.set(Some(melon_base::prepare::from_jar(path.to_path_buf()))),
+            Pick::AssetsFolder => self.set_assets_folder(path),
+        }
+    }
+
+    /// Dims the window while a file dialog is open, saying what it waits for.
+    fn picker_shade(&self, cx: &mut Cx) {
+        if !self.picker.is_open() {
+            return;
+        }
+        cx.shade();
+        let all = Rect::new(0.0, 0.0, cx.width(), cx.height());
+        cx.centered(cx.t("picker.waiting"), all, theme::TEXT);
     }
 
     /// Opens the sign-in for another service; with `again`, for an account whose session ran out.

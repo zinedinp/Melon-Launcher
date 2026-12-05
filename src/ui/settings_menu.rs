@@ -13,10 +13,10 @@ use crate::store::cleanup::{self, Item};
 use crate::store::shared;
 use crate::store::settings::Settings;
 use super::jar::JarSource;
+use super::picker::Pick;
 use super::kit::Rect;
 use super::kit::TextField;
 use super::controllers::{self, PadTest};
-use melon_base::prepare;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
@@ -184,6 +184,24 @@ impl Shell {
         self.settings.save(&self.home);
     }
 
+    /// Extracts assets into `path` from now on.
+    pub(super) fn set_assets_folder(&mut self, path: &Path) {
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        let home = self.home.clone();
+        self.settings.set_assets_path(&home, path);
+        self.settings_menu.assets_path.set_value(&self.settings.assets_dir(&home).display().to_string());
+        self.recheck();
+    }
+
+    /// Makes `java` the runtime every instance uses by default.
+    pub(super) fn set_default_java(&mut self, java: &Path) {
+        self.settings.java_path = Some(java.display().to_string());
+        self.save_settings();
+        self.recheck();
+    }
+
     fn settings_general(&mut self, cx: &mut Cx, page: Rect, out: &mut Vec<Action>) {
         let (x, w) = (page.x, page.w.min(300.0));
         let mut y = cx.section(cx.t("settings.language"), x, page.y, w);
@@ -256,8 +274,10 @@ impl Shell {
             let path = match index {
                 0 => Some(None),
                 i if i <= runtimes.len() => Some(Some(runtimes[i - 1].path.display().to_string())),
-                _ => melon_base::platform::pick_file(cx.t("java.browse"), if cfg!(windows) { "exe" } else { "*" })
-                    .map(|p| Some(p.display().to_string())),
+                _ => {
+                    self.picker.file(Pick::DefaultJava, cx.t("java.browse"), if cfg!(windows) { "exe" } else { "*" });
+                    None
+                }
             };
             if let Some(path) = path {
                 self.settings.java_path = path;
@@ -316,7 +336,7 @@ impl Shell {
         let home = self.home.clone();
         let mut y = cx.section(cx.t("settings.assets"), x, page.y, w);
         let play_assets = self.settings.melon_play_assets(&home);
-        let stale = self.disk.assets_ready && prepare::needs_extract(&home, &play_assets);
+        let stale = self.disk.assets_ready && self.settings_menu.jar.stale(&play_assets);
         let (key, color) = match (self.disk.assets_ready, stale) {
             (false, _) => ("assets.missing", theme::WARN),
             (true, true) => ("assets.stale", theme::WARN),
@@ -337,29 +357,25 @@ impl Shell {
             };
             out.push(Action::Install(install, self.settings_menu.jar.found.clone()));
         }
-        if cx.button(Rect::new(x + 130.0 + GAP, y, 100.0, BUTTON_H), cx.t("assets.choose"), Btn::NORMAL.enabled(!status.busy))
-            && let Some(jar) = melon_base::platform::pick_file(cx.t("assets.choose"), "jar")
-        {
-            self.settings_menu.jar.set(Some(prepare::from_jar(jar)));
+        if cx.button(Rect::new(x + 130.0 + GAP, y, 100.0, BUTTON_H), cx.t("assets.choose"), Btn::NORMAL.enabled(!status.busy)) {
+            self.picker.file(Pick::AssetsJar, cx.t("assets.choose"), "jar");
         }
         y += BUTTON_H + 12.0;
 
         y = cx.section(cx.t("folders.assets"), x, y, w);
         let mut edit = std::mem::replace(&mut self.settings_menu.assets_path, TextField::new(""));
         let event = cx.field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0 - 2.0 * (60.0 + GAP), 16.0));
-        let mut chosen = event.submitted.then(|| PathBuf::from(edit.value().trim()));
+        let chosen = event.submitted.then(|| PathBuf::from(edit.value().trim()));
         if cx.button(Rect::new(x + w - 120.0 - GAP, y, 60.0, BUTTON_H), cx.t("common.browse"), Btn::NORMAL) {
-            chosen = melon_base::platform::pick_folder(cx.t("folders.assets"));
+            self.picker.folder(Pick::AssetsFolder, cx.t("folders.assets"));
         }
         if cx.button(Rect::new(x + w - 60.0, y, 60.0, BUTTON_H), cx.t("common.open"), Btn::NORMAL) {
             melon_base::platform::open_dir(&self.settings.assets_dir(&home));
         }
-        if let Some(path) = chosen.filter(|p| !p.as_os_str().is_empty()) {
-            self.settings.set_assets_path(&home, &path);
-            edit.set_value(&self.settings.assets_dir(&home).display().to_string());
-            self.recheck();
-        }
         self.settings_menu.assets_path = edit;
+        if let Some(path) = chosen {
+            self.set_assets_folder(&path);
+        }
         cx.paragraph(cx.t("assets.path_note"), x, y + 26.0, w, theme::DIM);
     }
 

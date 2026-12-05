@@ -609,7 +609,7 @@ pub fn relink_all(main: &Path) {
 /// Makes an image the instance's icon: its middle square, at most [`ICON_SIDE`] wide, as PNG.
 pub fn set_icon(instance: &Instance, image: &Path) -> std::io::Result<()> {
     let bad = |e: image::ImageError| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string());
-    let image = image::open(image).map_err(bad)?;
+    let image = image::ImageReader::open(image)?.with_guessed_format()?.decode().map_err(bad)?;
     let side = image.width().min(image.height());
     if side == 0 {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the image is empty"));
@@ -751,6 +751,13 @@ mod tests {
         std::fs::write(&fake, b"not a picture").unwrap();
         assert!(set_icon(&a, &fake).is_err());
         assert!(image::open(a.icon_path()).is_ok(), "a bad file leaves the old icon");
+
+        let jpeg = main.join("named-png.png");
+        image::RgbImage::from_pixel(64, 64, image::Rgb([0, 128, 0]))
+            .save_with_format(&jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        set_icon(&a, &jpeg).expect("a JPEG named .png is read by its bytes");
+        assert_eq!(image::open(a.icon_path()).unwrap().width(), 64);
 
         clear_icon(&a).unwrap();
         assert!(!a.icon_path().exists());

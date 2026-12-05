@@ -1050,6 +1050,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1343,7 +1345,7 @@ dependencies = [
 [[package]]
 name = "melon-base"
 version = "0.1.2"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#6edf1bffae34ba4ee002b1c9b7140b8a4fb37cbb"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#f3f232db30994e83a8e874b998b9179ac2b926a6"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1370,7 +1372,7 @@ dependencies = [
 
 [[package]]
 name = "melon-launcher"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "automatix",
@@ -1394,7 +1396,7 @@ dependencies = [
 [[package]]
 name = "melon-services"
 version = "0.13.0+mc26.3"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#6edf1bffae34ba4ee002b1c9b7140b8a4fb37cbb"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#f3f232db30994e83a8e874b998b9179ac2b926a6"
 dependencies = [
  "melon-base",
  "miraculix",

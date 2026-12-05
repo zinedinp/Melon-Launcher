@@ -7,6 +7,7 @@ pub mod heads;
 mod instance_grid;
 mod instance_panel;
 mod jar;
+mod picker;
 pub mod kit;
 pub mod login;
 pub mod overlay;

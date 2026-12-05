@@ -3,12 +3,12 @@
 //! them again before the game starts.
 
 use super::jar::JarSource;
+use super::picker::Pick;
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, GAP, Rect};
 use super::shell::{Action, Purpose, Shell, Status};
 use crate::lang::LANGUAGES;
 use crate::play::Install;
-use melon_base::prepare;
 
 const CARD_W: f32 = 360.0;
 const PAD: f32 = 14.0;
@@ -169,10 +169,8 @@ impl Shell {
         if cx.button(Rect::new(x, y, half, BUTTON_H), cx.t("welcome.search"), Btn::NORMAL.enabled(free)) {
             self.settings_menu.jar = JarSource::scan(&self.home);
         }
-        if cx.button(Rect::new(x + half + GAP, y, half, BUTTON_H), cx.t("assets.choose"), Btn::NORMAL.enabled(free))
-            && let Some(jar) = melon_base::platform::pick_file(cx.t("assets.choose"), "jar")
-        {
-            self.settings_menu.jar.set(Some(prepare::from_jar(jar)));
+        if cx.button(Rect::new(x + half + GAP, y, half, BUTTON_H), cx.t("assets.choose"), Btn::NORMAL.enabled(free)) {
+            self.picker.file(Pick::AssetsJar, cx.t("assets.choose"), "jar");
         }
         y += BUTTON_H + 16.0;
 
