@@ -77,7 +77,7 @@ struct RunningState {
     next_frame: Instant,
 }
 
-/// A Java instance's assets being readied before it starts.
+/// A Java instance's assets, or a Melon instance's mods, being readied before it starts.
 struct PrepareJob {
     request: PlayRequest,
     rx: Receiver<String>,
@@ -134,7 +134,7 @@ impl RunningState {
     }
 
     /// Readies a Java instance's assets, and authlib-injector for an account of another sign-in
-    /// service, then the game starts.
+    /// service, or a Melon instance's mods, then the game starts.
     fn start_prepare(&mut self, request: PlayRequest, instance: Instance, home: &Path) {
         if self.prepare_job.is_some() || self.install_job.is_some() {
             return;
@@ -150,6 +150,9 @@ impl RunningState {
             let log = |message: String| {
                 let _ = tx.send(message);
             };
+            if !instance.is_java() {
+                return crate::content::mods::prepare(&instance.path, &log);
+            }
             java_play::prepare_assets(&home, &instance, &assets, &log)?;
             if let Some(provider) = provider {
                 crate::authlib::ensure(&home, &log)?;
@@ -467,6 +470,9 @@ fn spawn_game(
         }
         if settings.probe {
             cmd.arg("--probe");
+        }
+        if crate::content::mods::launcher_prepares() {
+            cmd.arg("--mods-prepared");
         }
         if let Some(path) = crate::toolchain::game_path() {
             cmd.env("PATH", path);
@@ -791,17 +797,24 @@ impl App {
                     Some(instance) if instance.is_java() && self.game.is_none() => {
                         state.start_prepare(request, instance, &home);
                     }
-                    // The Melon client extracts and builds its mods itself when it starts; mods
-                    // that do not fit together stop it there, so they are named here first.
+                    // Mods that do not fit together would stop the start, so they are named
+                    // first; the others are extracted and built here, unless the game has to
+                    // (`launcher_prepares`), which it then does before its title screen.
                     Some(instance) => {
                         let problems = match instance.is_java() {
                             true => Vec::new(),
                             false => crate::content::mods::problems(&instance.path),
                         };
-                        if problems.is_empty() {
-                            self.play(event_loop, request);
-                        } else {
+                        let prepare = !instance.is_java()
+                            && self.game.is_none()
+                            && crate::content::mods::launcher_prepares()
+                            && !crate::content::mods::list(&instance.path).is_empty();
+                        if !problems.is_empty() {
                             state.mod_problems = Some(ModProblems::new(&state.strings, &problems));
+                        } else if prepare {
+                            state.start_prepare(request, instance, &home);
+                        } else {
+                            self.play(event_loop, request);
                         }
                     }
                     None => {}

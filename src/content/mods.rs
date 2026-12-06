@@ -1,6 +1,6 @@
-//! The mod zips of an instance and which of them are switched off. The game builds and loads
-//! them; the launcher lists them, edits their config and checks before a start that the
-//! switched-on ones fit together, through `pumpkin-mod` as the game does.
+//! The mod zips of an instance and which of them are switched off. The launcher lists them,
+//! edits their config, checks before a start that the switched-on ones fit together, and
+//! extracts and builds them, through `pumpkin-mod` as the game does; the game loads them.
 
 use pumpkin_mod::deps::{self, Problem};
 use pumpkin_mod::{InstalledMod, Manifest, Side};
@@ -21,6 +21,29 @@ pub fn list(game_dir: &Path) -> Vec<InstalledMod> {
 /// The icon a mod's zip holds: its manifest's, else [`ICON`].
 pub fn icon_name(manifest: &Manifest) -> &str {
     manifest.info.icon.as_deref().unwrap_or(ICON)
+}
+
+/// Whether the launcher readies the mods before a start: it can when its `PATH` finds Rust's
+/// tools as the game's would (see [`crate::toolchain::game_path`]); else the game does it.
+pub fn launcher_prepares() -> bool {
+    crate::toolchain::game_path().is_none()
+}
+
+/// Extracts and builds the switched-on mods of `game_dir` as the game would before its title
+/// screen, again only what changed; `log` gets a line per step.
+///
+/// # Errors
+///
+/// When the mods do not fit together; a mod that fails alone is only logged.
+pub fn prepare(game_dir: &Path, log: &dyn Fn(String)) -> Result<(), String> {
+    let opts = pumpkin_mod::PrepareOpts::for_game_dir(game_dir);
+    let report = pumpkin_mod::prepare(&opts, |event| log(format!("{}: {}", event.id, event.message)))
+        .map_err(|e| e.to_string())?;
+    for step in &report.steps {
+        let cache = if step.cached { " (cache)" } else { "" };
+        log(format!("{} {}: {} ms{cache}", step.id, step.step, step.millis));
+    }
+    Ok(())
 }
 
 /// Whether the game has to build a switched-on mod with Rust: source code and no library
