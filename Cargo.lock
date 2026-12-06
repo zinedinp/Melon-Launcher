@@ -85,7 +85,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -633,7 +633,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1200,7 +1200,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cde48f36530cbd91b65f050101e6c056d6eb743cea2a8f0f19beef69c6742ff8"
 dependencies = [
  "scopeguard",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1361,7 +1361,7 @@ dependencies = [
 [[package]]
 name = "melon-base"
 version = "0.1.2"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#f3f232db30994e83a8e874b998b9179ac2b926a6"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#3c118e808ba010987cfd0198b3a2a8f800cd3269"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1412,8 +1412,8 @@ dependencies = [
 
 [[package]]
 name = "melon-services"
-version = "0.13.0+mc26.3"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#f3f232db30994e83a8e874b998b9179ac2b926a6"
+version = "0.14.0+mc26.3"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#3c118e808ba010987cfd0198b3a2a8f800cd3269"
 dependencies = [
  "melon-base",
  "miraculix",
@@ -1484,7 +1484,7 @@ checksum = "c694162e7d013a45f0f7d6457d299059b181b49df3d3f80883443f28c430acc1"
 dependencies = [
  "libc",
  "raw-cpuid",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1909,7 +1909,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2250,7 +2250,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3185,7 +3185,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
