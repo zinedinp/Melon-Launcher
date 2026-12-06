@@ -1,4 +1,5 @@
-//! The popups over the window: work in progress, and a game that ended with an error.
+//! The popups over the window: work in progress, mods that do not fit together, and a game
+//! that ended with an error.
 
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, GAP, LINE, Rect, SMALL};
@@ -186,5 +187,82 @@ impl CrashReport {
             return Choice::Close;
         }
         Choice::None
+    }
+}
+
+/// Why the switched-on mods stop a start, shown before the game runs: it would refuse them too.
+pub struct ModProblems {
+    pub lines: Vec<String>,
+}
+
+/// What the mod problems popup was asked to do.
+pub enum ProblemsChoice {
+    None,
+    Close,
+    ShowMods,
+}
+
+impl ModProblems {
+    pub fn new(tr: &crate::lang::Strings, problems: &[pumpkin_mod::Problem]) -> Self {
+        use pumpkin_mod::Problem;
+        let side = |side: pumpkin_mod::Side| match side {
+            pumpkin_mod::Side::Client => tr.get("mod.side.client"),
+            pumpkin_mod::Side::Server => tr.get("mod.side.server"),
+            pumpkin_mod::Side::Both => tr.get("mod.side.both"),
+        };
+        let lines = problems
+            .iter()
+            .map(|problem| match problem {
+                Problem::Duplicate { id } => tr.format("mods.problem.duplicate", &[id]),
+                Problem::Missing { id, dependency, req } => {
+                    tr.format("mods.problem.missing", &[id, dependency, &req.to_string()])
+                }
+                Problem::WrongVersion { id, dependency, req, found } => {
+                    tr.format("mods.problem.version", &[id, dependency, &req.to_string(), &found.to_string()])
+                }
+                Problem::WrongSide { id, dependency, side: wanted } => {
+                    tr.format("mods.problem.side", &[id, dependency, side(*wanted)])
+                }
+                Problem::Incompatible { id, other, found, .. } => {
+                    tr.format("mods.problem.incompatible", &[id, other, &found.to_string()])
+                }
+            })
+            .collect();
+        Self { lines }
+    }
+
+    pub fn frame(&self, cx: &mut Cx) -> ProblemsChoice {
+        let width = PANEL_W.min(cx.width() - 16.0) - PAD * 2.0;
+        let intro = cx.ui.wrap(cx.t("mods.problems.intro"), width / SMALL);
+        let lines: Vec<String> = self
+            .lines
+            .iter()
+            .flat_map(|line| cx.ui.wrap(&format!("- {line}"), width / SMALL))
+            .collect();
+        let step = LINE * SMALL + 1.0;
+        let text_h = (intro.len() + lines.len()) as f32 * step + GAP;
+        let rect = panel(cx, PAD * 2.0 + LINE + GAP + text_h + GAP + BUTTON_H);
+        let x = rect.x + PAD;
+        cx.label(cx.t("mods.problems.title"), x, rect.y + PAD, width, theme::DANGER);
+        let mut y = rect.y + PAD + LINE + GAP;
+        for line in &intro {
+            cx.small(line, x, y, theme::DIM);
+            y += step;
+        }
+        y += GAP;
+        for line in &lines {
+            cx.small(line, x, y, theme::TEXT);
+            y += step;
+        }
+        let y = rect.bottom() - PAD - BUTTON_H;
+        let ok = Rect::new(rect.right() - PAD - 80.0, y, 80.0, BUTTON_H);
+        let show = Rect::new(ok.x - GAP - 100.0, y, 100.0, BUTTON_H);
+        if cx.button(show, cx.t("mods.problems.show"), Btn::NORMAL) {
+            return ProblemsChoice::ShowMods;
+        }
+        if cx.button(ok, cx.t("common.ok"), Btn::PRIMARY) {
+            return ProblemsChoice::Close;
+        }
+        ProblemsChoice::None
     }
 }

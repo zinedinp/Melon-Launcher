@@ -23,6 +23,8 @@ enum Ask {
     Copy(String),
     CopySha(String),
     Config(std::path::PathBuf),
+    /// A mod's page.
+    Open(usize),
 }
 
 /// A small framed tag after a name: the API or the format.
@@ -95,6 +97,7 @@ impl ContentMenu {
                 melon_base::platform::copy_to_clipboard(&sha);
                 self.say(cx.t("content.sha_copied"));
             }
+            Some(Ask::Open(i)) => self.open_page(i, cx.tr.language().code()),
             Some(Ask::Config(path)) => {
                 if path.is_dir() {
                     melon_base::platform::open_dir(&path);
@@ -133,12 +136,17 @@ impl ContentMenu {
             };
             cx.tooltip(toggle, tip);
         }
-        if cx.button(config, "", Btn::NORMAL.icon(icons::GEAR).enabled(entry.config.is_some()))
-            && let Some(path) = &entry.config
-        {
-            ask = Some(Ask::Config(path.clone()));
+        let manifest = entry.installed.as_ref().and_then(|i| i.manifest.as_ref().ok());
+        let mod_config = manifest.is_some_and(|m| m.provides.config);
+        if cx.button(config, "", Btn::NORMAL.icon(icons::GEAR).enabled(entry.config.is_some() || mod_config)) {
+            if mod_config {
+                ask = Some(Ask::Open(index));
+            } else if let Some(path) = &entry.config {
+                ask = Some(Ask::Config(path.clone()));
+            }
         }
-        cx.tooltip(config, cx.t(if entry.config.is_some() { "content.config" } else { "content.no_config" }));
+        let has_config = entry.config.is_some() || mod_config;
+        cx.tooltip(config, cx.t(if has_config { "content.config" } else { "content.no_config" }));
 
         let sha = self.sha(&entry.path, entry.stamp);
         let (label, full) = match sha {
@@ -178,11 +186,14 @@ impl ContentMenu {
             (None, _) => entry.description.clone(),
         };
         cx.small_label(&description, text_x, row.y + 19.0, text_w, theme::DIM);
-        let mut detail = match (&entry.kinds, &entry.from_mod) {
-            (Some((code, side)), _) => {
-                let code = cx.tr.get(&format!("mod.code.{code}")).to_owned();
-                let side = cx.tr.get(&format!("mod.side.{side}")).to_owned();
-                format!("{} - {code} - {side}", entry.file)
+        let mut detail = match (manifest, &entry.from_mod) {
+            (Some(manifest), _) => {
+                let side = match manifest.info.side {
+                    pumpkin_mod::Side::Client => cx.t("mod.side.client"),
+                    pumpkin_mod::Side::Server => cx.t("mod.side.server"),
+                    pumpkin_mod::Side::Both => cx.t("mod.side.both"),
+                };
+                format!("{} - {} - {side}", entry.file, super::mod_page::provides(cx, manifest))
             }
             (None, Some(name)) => cx.tf("content.from_mod", &[name]),
             (None, None) if entry.stamp.is_none() && kind == Kind::Shaders => format!("{} - {}", entry.file, cx.t("content.shader_folder")),
@@ -192,6 +203,13 @@ impl ContentMenu {
             detail = format!("{detail} - {}", source.site.label());
         }
         cx.small_label(&detail, text_x, row.y + 29.0, text_w, theme::FAINT);
+        // A press on the rest of a mod's row opens its page.
+        if ask.is_none() && manifest.is_some() && cx.clicked(Rect::new(row.x, row.y, sha_rect.x - row.x, ROW_H)) {
+            ask = Some(Ask::Open(index));
+        }
+        if manifest.is_some() {
+            cx.tooltip(Rect::new(text_x, row.y, text_w, ROW_H), cx.t("content.mod_page"));
+        }
         ask
     }
 }

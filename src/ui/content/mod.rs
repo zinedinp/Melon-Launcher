@@ -3,6 +3,7 @@
 
 mod browse;
 mod export;
+mod mod_page;
 mod rows;
 mod tabs;
 
@@ -13,7 +14,7 @@ use tabs::Segment;
 use super::shell::Shell;
 use super::textures::{self, Textures};
 use crate::content::hashes::{Hash, Hashes};
-use crate::content::{Contents, Icon, Kind, mods};
+use crate::content::{Contents, Icon, Kind};
 use crate::web::Icons;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -49,6 +50,8 @@ pub struct ContentMenu {
     export: export::ExportView,
     /// A short message: copied, installed, failed.
     note: Option<(String, bool, Instant)>,
+    /// The mod page open over the installed mods.
+    page: Option<mod_page::ModPage>,
 }
 
 impl ContentMenu {
@@ -63,6 +66,7 @@ impl ContentMenu {
             browse: browse::Browse::default(),
             export: export::ExportView::default(),
             note: None,
+            page: None,
         }
     }
 
@@ -74,6 +78,7 @@ impl ContentMenu {
         };
         if self.contents.game_dir.as_ref() != Some(&game_dir) {
             self.scroll.reset();
+            self.page = None;
         }
         self.contents = Contents::load(game_dir, options);
     }
@@ -85,6 +90,7 @@ impl ContentMenu {
         }
         self.kind = kind;
         self.view = View::Installed;
+        self.page = None;
     }
 
     pub fn count(&self, kind: Kind) -> usize {
@@ -116,7 +122,7 @@ impl ContentMenu {
 /// An entry's or a hit's icon: a mod zip's `icon.png`, a cached web picture, else its initial.
 fn draw_icon(cx: &mut Cx, textures: &mut Textures, web: &mut Icons, icon: &Icon, name: &str, rect: Rect) {
     let texture = match icon {
-        Icon::Zip(zip) => textures.get(&format!("mod:{}", zip.display()), || textures::png_in_zip(zip, mods::ICON)),
+        Icon::Zip(zip, name) => textures.get(&format!("mod:{}:{name}", zip.display()), || textures::png_in_zip(zip, name)),
         Icon::Url(url) => web.file(url).and_then(|path| textures.get(&format!("web:{url}"), || textures::image_file(&path))),
         Icon::None => None,
     };
@@ -172,6 +178,7 @@ impl Shell {
         if let Some(i) = tabs::kind_bar(cx, row, &kinds) {
             menu.kind = Kind::ALL[i];
             menu.scroll.reset();
+            menu.page = None;
             if menu.view == View::Export && menu.kind != Kind::Mods {
                 menu.view = View::Installed;
             }
@@ -189,6 +196,7 @@ impl Shell {
         let reload = Rect::new(open.x - 2.0 - BUTTON_H, button_y, BUTTON_H, BUTTON_H);
         if cx.button(reload, "", Btn::GHOST.icon(icons::UPDATE)) {
             menu.contents.reload();
+            menu.page = None;
         }
         cx.tooltip(reload, cx.t("content.reload"));
 
@@ -202,6 +210,7 @@ impl Shell {
         let (picked, start) = tabs::view_bar(cx, Rect::new(x, y, right - x, tabs::VIEW_H), &segments);
         if let Some(i) = picked {
             menu.view = views[i].0;
+            menu.page = None;
         }
         if let Some((text, warn, at)) = &menu.note {
             if at.elapsed() < NOTE {
@@ -226,7 +235,11 @@ impl Shell {
                     top = strip.bottom() + 4.0;
                 }
                 let list = Rect::new(area.x, top, area.w, area.bottom() - top);
-                menu.installed(cx, &mut self.textures, list);
+                if menu.page.is_some() {
+                    menu.page_view(cx, &mut self.textures, list);
+                } else {
+                    menu.installed(cx, &mut self.textures, list);
+                }
             }
             View::Browse => menu.browse_view(cx, &mut self.textures, area),
             View::Export => menu.export_view(cx, area, &info),

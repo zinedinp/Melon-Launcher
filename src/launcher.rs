@@ -14,7 +14,7 @@ use crate::ui::heads::Heads;
 use crate::ui::kit::paint::{Painter, Textures};
 use crate::ui::kit::{CursorKind, Cx, Input, Key, Popup, theme};
 use crate::ui::login::LoginFlow;
-use crate::ui::overlay::{self, Choice, CrashReport, Progress};
+use crate::ui::overlay::{self, Choice, CrashReport, ModProblems, ProblemsChoice, Progress};
 use crate::ui::shell::{Action, PlayRequest, Shell, Status};
 use melon_base::auth;
 use melon_base::gfx::quad::DrawList;
@@ -63,6 +63,8 @@ struct RunningState {
     heads: Heads,
     /// Shown over everything after a game that ended with an error.
     crash: Option<CrashReport>,
+    /// Shown instead of a start whose mods do not fit together.
+    mod_problems: Option<ModProblems>,
     /// Shown while something is downloaded or prepared.
     progress: Option<Progress>,
     prepare_job: Option<PrepareJob>,
@@ -110,7 +112,7 @@ impl RunningState {
 
     /// A popup covers the window: nothing under it reacts.
     fn modal_open(&self) -> bool {
-        self.crash.is_some() || self.progress.is_some() || self.login.is_modal_open()
+        self.crash.is_some() || self.mod_problems.is_some() || self.progress.is_some() || self.login.is_modal_open()
     }
 
     fn busy(&self) -> bool {
@@ -669,6 +671,7 @@ impl App {
             login: LoginFlow::new(self.client_id.clone(), home.to_path_buf()),
             heads: Heads::new(home),
             crash: None,
+            mod_problems: None,
             progress: None,
             prepare_job: None,
             install_job: None,
@@ -788,8 +791,19 @@ impl App {
                     Some(instance) if instance.is_java() && self.game.is_none() => {
                         state.start_prepare(request, instance, &home);
                     }
-                    // The Melon client extracts and builds its mods itself when it starts.
-                    Some(_) => self.play(event_loop, request),
+                    // The Melon client extracts and builds its mods itself when it starts; mods
+                    // that do not fit together stop it there, so they are named here first.
+                    Some(instance) => {
+                        let problems = match instance.is_java() {
+                            true => Vec::new(),
+                            false => crate::content::mods::problems(&instance.path),
+                        };
+                        if problems.is_empty() {
+                            self.play(event_loop, request);
+                        } else {
+                            state.mod_problems = Some(ModProblems::new(&state.strings, &problems));
+                        }
+                    }
                     None => {}
                 },
                 Action::Stop => {
@@ -847,6 +861,7 @@ impl App {
         state.login.frame(&mut cx);
         let close_progress = state.progress.as_ref().is_some_and(|progress| progress.frame(&mut cx));
         let choice = state.crash.as_ref().map_or(Choice::None, |crash| crash.frame(&mut cx));
+        let problems = state.mod_problems.as_ref().map_or(ProblemsChoice::None, |p| p.frame(&mut cx));
         cx.finish();
         let cursor = cx.cursor;
 
@@ -863,6 +878,15 @@ impl App {
                 }
             }
             Choice::None => {}
+        }
+        match problems {
+            ProblemsChoice::Close => state.mod_problems = None,
+            ProblemsChoice::ShowMods => {
+                state.mod_problems = None;
+                state.shell.content.open(crate::content::Kind::Mods);
+                state.shell.page = crate::ui::shell::Page::Content;
+            }
+            ProblemsChoice::None => {}
         }
         state.input.end_frame();
         state.window.set_cursor(match cursor {
@@ -959,6 +983,10 @@ impl ApplicationHandler for App {
                 if state.crash.is_some() {
                     if escape {
                         state.crash = None;
+                    }
+                } else if state.mod_problems.is_some() {
+                    if escape {
+                        state.mod_problems = None;
                     }
                 } else if let Some(progress) = &state.progress {
                     if escape && progress.failed() {

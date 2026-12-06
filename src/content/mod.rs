@@ -13,6 +13,7 @@ use hashes::Stamp;
 use melon_base::shaderpack::Format;
 use sources::{Record, Sources};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The three kinds of content, each with its folder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -41,8 +42,8 @@ impl Kind {
 pub enum Icon {
     #[default]
     None,
-    /// `icon.png` in a mod zip.
-    Zip(PathBuf),
+    /// A picture in a mod zip: the zip and the file in it.
+    Zip(PathBuf, String),
     /// A picture on the web, cached on disk.
     Url(String),
 }
@@ -58,8 +59,8 @@ pub struct Entry {
     pub description: String,
     /// The API it is written against: a mod's API, a plugin's Pumpkin API, a pack's format.
     pub api: Option<String>,
-    /// A mod's kind of code and side, as its manifest names them.
-    pub kinds: Option<(String, String)>,
+    /// A mod as its zip holds it: manifest, icon and config.
+    pub installed: Option<Arc<pumpkin_mod::InstalledMod>>,
     pub icon: Icon,
     /// On or off; `None` when it has no switch.
     pub enabled: Option<bool>,
@@ -139,30 +140,30 @@ impl Contents {
     }
 
     fn read_mods(&self, game_dir: &Path) -> Vec<Entry> {
-        mods::list(&game_dir.join(Kind::Mods.folder()))
+        mods::list(game_dir)
             .into_iter()
-            .map(|(path, manifest)| {
+            .map(|installed| {
+                let path = installed.zip_path.clone();
                 let stamp = hashes::stamp(&path);
                 let file = file_name(&path);
-                match manifest {
+                match &installed.manifest {
                     Ok(manifest) => Entry {
                         name: manifest.display_name().to_owned(),
-                        version: manifest.version.clone(),
-                        description: manifest.description.clone().unwrap_or_default(),
-                        api: Some(format!("API {}", manifest.api)),
-                        enabled: Some(self.state.is_enabled(&manifest.id)),
-                        config: existing(game_dir.join("config").join(&manifest.id)),
-                        icon: Icon::Zip(path.clone()),
-                        kinds: Some((manifest.code, manifest.side)),
-                        id: Some(manifest.id),
+                        version: manifest.info.version.to_string(),
+                        description: manifest.info.description.clone().unwrap_or_default(),
+                        api: Some(format!("API {}", manifest.info.api)),
+                        enabled: Some(self.state.is_enabled(manifest.id())),
+                        icon: Icon::Zip(path.clone(), mods::icon_name(manifest).to_owned()),
+                        id: Some(manifest.id().to_owned()),
                         file,
                         path,
                         stamp,
+                        installed: Some(Arc::new(installed)),
                         ..Entry::default()
                     },
                     Err(error) => Entry {
                         name: file.clone(),
-                        error: Some(error),
+                        error: Some(error.clone()),
                         file,
                         path,
                         stamp,
@@ -261,12 +262,13 @@ impl Contents {
         }
     }
 
-    /// Switched-on mods shipped as source code, which the game builds with Rust.
+    /// Switched-on mods the game builds with Rust: source code, nothing prebuilt for here.
     pub fn source_mods(&self) -> usize {
         self.mods
             .iter()
-            .filter(|entry| entry.kinds.as_ref().is_some_and(|(code, _)| code == "source"))
             .filter(|entry| entry.enabled == Some(true))
+            .filter_map(|entry| entry.installed.as_ref()?.manifest.as_ref().ok())
+            .filter(|manifest| mods::needs_rust(manifest))
             .count()
     }
 
@@ -310,14 +312,9 @@ impl Contents {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     fn mod_zip(path: &Path, id: &str) {
-        let file = std::fs::File::create(path).unwrap();
-        let mut zip = zip::ZipWriter::new(file);
-        zip.start_file(mods::MANIFEST, zip::write::SimpleFileOptions::default()).unwrap();
-        write!(zip, "id = \"{id}\"\nversion = \"1.0\"\nname = \"Hello\"\napi = 2\nside = \"both\"\n").unwrap();
-        zip.finish().unwrap();
+        mods::tests::zip_with(path, &mods::tests::manifest(id, ""));
     }
 
     #[test]
@@ -329,7 +326,7 @@ mod tests {
         std::fs::write(dir.join("plugins/hello.wasm"), b"").unwrap();
         std::fs::write(dir.join("plugins/Other.wasm"), b"").unwrap();
         let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
-        assert_eq!(contents.mods[0].api.as_deref(), Some("API 2"));
+        assert_eq!(contents.mods[0].api.as_deref(), Some("API 1"));
         let copy = &contents.plugins[0];
         assert_eq!((copy.name.as_str(), copy.from_mod.as_deref()), ("Hello", Some("Hello")));
         contents.switch(Kind::Mods, 0).unwrap();
@@ -340,7 +337,7 @@ mod tests {
         assert!(dir.join("plugins/hello.wasm.deactivated").is_file(), "a mod's copy follows the mod only");
         contents.switch(Kind::Plugins, 1).unwrap();
         assert!(dir.join("plugins/Other.wasm.deactivated").is_file());
-        assert_eq!(contents.mods[0].info_line(Some("ab")), "Hello 1.0 (sha256:ab)");
+        assert_eq!(contents.mods[0].info_line(Some("ab")), "Hello 1.0.0 (sha256:ab)");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
