@@ -1,6 +1,8 @@
-//! The sites content is downloaded from: the Pumpkin market for plugins and Modrinth for shader
-//! packs. Anonymous requests only; every call runs off the window's thread.
+//! The sites content is downloaded from: the MelonMC portal for mods, the Pumpkin market for
+//! plugins and Modrinth for shader packs. Anonymous requests only; every call runs off the
+//! window's thread.
 
+pub mod melon;
 pub mod modrinth;
 pub mod pumpkin;
 
@@ -55,6 +57,11 @@ fn get_bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
 /// Downloads `url` to `dest`; with `sha512`, the file has to have that hash.
 pub fn download(url: &str, dest: &Path, sha512: Option<&str>, progress: &dyn Fn(Progress)) -> Result<(), String> {
     cdn::download_checked::<sha2::Sha512>(url, UA, dest, sha512, progress)
+}
+
+/// Downloads `url` to `dest`, which has to have the SHA-256 `sha256`.
+pub fn download_sha256(url: &str, dest: &Path, sha256: &str, progress: &dyn Fn(Progress)) -> Result<(), String> {
+    cdn::download_checked::<sha2::Sha256>(url, UA, dest, Some(sha256), progress)
 }
 
 /// `name` made safe as a file name: no separators, no reserved characters.

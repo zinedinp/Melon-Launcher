@@ -1,5 +1,5 @@
-//! Downloading content: plugins from the Pumpkin market, shader packs from Modrinth. Mods have
-//! no official source yet.
+//! Downloading content: mods from the MelonMC portal, plugins from the Pumpkin market, shader
+//! packs from Modrinth.
 
 use super::rows::{ICON, ROW_H, title_line};
 use super::{ContentMenu, draw_icon};
@@ -8,7 +8,7 @@ use crate::content::{Icon, Kind};
 use crate::ui::kit::theme;
 use crate::ui::kit::{BUTTON_H, Btn, Cx, Rect, Scroll, TextField};
 use crate::ui::textures::Textures;
-use crate::web::{Job, modrinth, pumpkin};
+use crate::web::{Job, melon, modrinth, pumpkin};
 use std::path::PathBuf;
 
 const MORE_H: f32 = 28.0;
@@ -23,7 +23,7 @@ struct Search<T> {
     more: bool,
     error: Option<String>,
     ran: bool,
-    /// The category (plugins; 0 is all) or the order (shaders).
+    /// The category (mods and plugins; 0 is all) or the order (shaders).
     choice: usize,
     /// Shaders only for the game's Minecraft version.
     game_only: bool,
@@ -91,6 +91,8 @@ struct Card {
     icon: Icon,
     page: Option<String>,
     installed: bool,
+    /// An older version is installed.
+    update: bool,
 }
 
 /// What the result list asks for.
@@ -102,6 +104,7 @@ enum Ask {
 
 #[derive(Default)]
 pub(super) struct Browse {
+    mods: Search<melon::Mod>,
     plugins: Search<pumpkin::Plugin>,
     shaders: Search<modrinth::Hit>,
     /// Downloads under way: project id, title and job.
@@ -111,6 +114,7 @@ pub(super) struct Browse {
 impl ContentMenu {
     /// Takes in finished searches and downloads.
     pub(super) fn poll_jobs(&mut self, cx: &Cx) {
+        self.browse.mods.poll();
         self.browse.plugins.poll();
         self.browse.shaders.poll();
         self.poll_export(cx);
@@ -135,11 +139,84 @@ impl ContentMenu {
 
     pub(super) fn browse_view(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
         match self.kind {
-            Kind::Mods => {
-                cx.paragraph(cx.t("browse.no_mod_source"), area.x, area.y + 4.0, area.w, theme::DIM);
-            }
+            Kind::Mods => self.mod_browse(cx, textures, area),
             Kind::Plugins => self.plugin_browse(cx, textures, area),
             Kind::Shaders => self.shader_browse(cx, textures, area),
+        }
+    }
+
+    fn mod_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
+        let search = &mut self.browse.mods;
+        let field = search.field.get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
+        let row = area.y;
+        let field_w = (area.w - 320.0).max(120.0);
+        let mut go = cx.field(field, Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0)).submitted;
+        let mut x = area.x + field_w + 6.0;
+        let mut names = vec![cx.t("browse.all_categories").to_owned()];
+        names.extend(melon::CATEGORIES.iter().map(|(_, key)| cx.t(key).to_owned()));
+        let current = search.choice;
+        let label = names[current].clone();
+        let picked = cx.dropdown("melon-category", Rect::new(x, row, 130.0, BUTTON_H), &label, true, move || (names, Some(current)));
+        if let Some(choice) = picked.filter(|c| *c != search.choice) {
+            search.choice = choice;
+            go = true;
+        }
+        x += 136.0;
+        go |= cx.button(Rect::new(x, row, 70.0, BUTTON_H), cx.t("browse.search"), Btn::PRIMARY);
+        if cx.button(Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H), cx.t("browse.website"), Btn::NORMAL) {
+            melon_base::platform::open_url(melon::SITE);
+        }
+        if go || (!search.ran && search.job.is_none()) {
+            start_mods(search);
+        }
+        cx.small_label(cx.t("browse.melon_note"), area.x, row + BUTTON_H + 5.0, area.w, theme::FAINT);
+
+        let installed = &self.contents.mods;
+        let cards: Vec<Card> = self
+            .browse
+            .mods
+            .results
+            .iter()
+            .map(|m| {
+                let own = installed.iter().filter_map(|e| e.installed.as_ref()?.manifest.as_ref().ok()).find(|own| own.id() == m.id);
+                // Up to date when the installed version is this one or newer.
+                let current = own.is_some_and(|own| m.version.parse().is_ok_and(|v| own.info.version >= v));
+                let mut by = cx.tf("browse.by", &[&m.author, &m.downloads.to_string()]);
+                if !m.verified {
+                    by = format!("{by} - {}", cx.t("browse.unverified"));
+                }
+                Card {
+                    project: m.id.clone(),
+                    title: m.name.clone(),
+                    version: m.version.clone(),
+                    api: format!("API {}", m.api),
+                    line: m.description.clone(),
+                    by,
+                    icon: m.icon_url().map_or(Icon::None, Icon::Url),
+                    page: Some(m.page()),
+                    installed: current,
+                    update: own.is_some() && !current,
+                }
+            })
+            .collect();
+        let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
+        let search = &self.browse.mods;
+        let state = (search.job.is_some(), search.appending, search.more, search.error.clone(), search.ran);
+        let mut scroll = std::mem::take(&mut self.browse.mods.scroll);
+        let ask = self.cards(cx, textures, list, &cards, &mut scroll, state);
+        self.browse.mods.scroll = scroll;
+        match ask {
+            Some(Ask::Install(i)) => {
+                let m = self.browse.mods.results[i].clone();
+                let replace = self.contents.mods.iter().find(|e| e.id.as_deref() == Some(m.id.as_str())).map(|e| e.path.clone());
+                if let Some(dir) = self.folder(Kind::Mods) {
+                    let job = melon::install(dir, m.clone(), replace);
+                    self.browse.installing.push((m.id, m.name, job));
+                }
+            }
+            Some(Ask::More) => start_mods(&mut self.browse.mods),
+            Some(Ask::Page(url)) => melon_base::platform::open_url(&url),
+            None => {}
         }
     }
 
@@ -193,6 +270,7 @@ impl ContentMenu {
                 installed: plugins.iter().any(|e| {
                     e.file == p.file_name() || e.source.as_ref().is_some_and(|r| r.site == Site::Pumpkin && r.project == p.public_id)
                 }),
+                update: false,
             })
             .collect();
         let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
@@ -266,6 +344,7 @@ impl ContentMenu {
                 installed: shaders
                     .iter()
                     .any(|e| e.source.as_ref().is_some_and(|r| r.site == Site::Modrinth && r.project == hit.project_id)),
+                update: false,
             })
             .collect();
         let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
@@ -346,6 +425,7 @@ impl ContentMenu {
             let label = match running {
                 Some((_, _, job)) => job.fraction().map_or_else(|| cx.t("browse.downloading").to_owned(), |f| format!("{:.0} %", f * 100.0)),
                 None if card.installed => cx.t("browse.installed_tag").to_owned(),
+                None if card.update => cx.t("browse.update").to_owned(),
                 None => cx.t("browse.install").to_owned(),
             };
             let btn = if card.installed || running.is_some() { Btn::NORMAL.enabled(false) } else { Btn::PRIMARY };
@@ -377,6 +457,12 @@ impl ContentMenu {
         scroll.end(cx, inner, content_h);
         ask
     }
+}
+
+fn start_mods(search: &mut Search<melon::Mod>) {
+    let text = search.text();
+    let category = search.choice.checked_sub(1).map(|i| melon::CATEGORIES[i].0);
+    search.start(false, move || Ok((melon::search(&text, category)?, false)));
 }
 
 fn start_plugins(search: &mut Search<pumpkin::Plugin>, more: bool) {

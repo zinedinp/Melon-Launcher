@@ -1,4 +1,4 @@
-//! Where downloaded plugins and shader packs came from, kept next to them in
+//! Where downloaded mods, plugins and shader packs came from, kept next to them in
 //! `.melon-sources.json`: what the files themselves don't say (title, description, icon).
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,8 @@ pub const FILE: &str = ".melon-sources.json";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Site {
+    /// The MelonMC mod portal.
+    Melon,
     Pumpkin,
     Modrinth,
 }
@@ -19,6 +21,7 @@ impl Site {
     /// Its name as shown.
     pub fn label(self) -> &'static str {
         match self {
+            Site::Melon => "MelonMC",
             Site::Pumpkin => "Pumpkin Market",
             Site::Modrinth => "Modrinth",
         }
