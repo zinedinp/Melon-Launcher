@@ -5,6 +5,7 @@ use super::rows::{ICON, ROW_H, title_line};
 use super::{ContentMenu, draw_icon};
 use crate::content::sources::Site;
 use crate::content::{Icon, Kind};
+use crate::store::cleanup::human_size;
 use crate::ui::kit::theme;
 use crate::ui::kit::{BUTTON_H, Btn, Cx, Rect, Scroll, TextField};
 use crate::ui::textures::Textures;
@@ -182,6 +183,8 @@ impl ContentMenu {
                 // Up to date when the installed version is this one or newer.
                 let current = own.is_some_and(|own| m.version.parse().is_ok_and(|v| own.info.version >= v));
                 let mut by = cx.tf("browse.by", &[&m.author, &m.downloads.to_string()]);
+                let (side, code) = m.kind_keys();
+                by = format!("{by} - {} - {} - {}", human_size(m.size), cx.t(code), cx.t(side));
                 if !m.verified {
                     by = format!("{by} - {}", cx.t("browse.unverified"));
                 }

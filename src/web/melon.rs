@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 /// The website, for "Website" and a mod's page.
 pub const SITE: &str = "https://elbengeist.moe/melonmc/mods.html";
+/// A mod's own page, followed by its id.
+const PAGE: &str = "https://elbengeist.moe/melonmc/mod.html?id=";
 /// Where the portal's paths (`api/...`) start.
 const BASE: &str = "https://elbengeist.moe/melonmc/";
 /// The portal's key for mod zips (`api/mods/key`), not the CDN's release key.
@@ -39,6 +41,9 @@ pub struct Mod {
     pub description: String,
     #[serde(default)]
     pub downloads: u64,
+    /// Of the zip, in bytes.
+    #[serde(default)]
+    pub size: u64,
     #[serde(default)]
     pub categories: Vec<String>,
     #[serde(default)]
@@ -64,7 +69,22 @@ impl Mod {
     }
 
     pub fn page(&self) -> String {
-        format!("{SITE}#mod={}", self.id)
+        format!("{PAGE}{}", self.id)
+    }
+
+    /// The text keys for where it runs and what code it brings.
+    pub fn kind_keys(&self) -> (&'static str, &'static str) {
+        let side = match self.side.as_str() {
+            "client" => "browse.side.client",
+            "server" => "browse.side.server",
+            _ => "browse.side.both",
+        };
+        let code = match self.code.as_str() {
+            "native" => "browse.code.native",
+            "wasm" => "browse.code.wasm",
+            _ => "browse.code.data",
+        };
+        (side, code)
     }
 
     /// The file it is saved as in `mods/`.
@@ -182,7 +202,8 @@ mod tests {
         let lanterns = &mods[0];
         assert_eq!(lanterns.icon_url().as_deref(), Some("https://elbengeist.moe/melonmc/api/mods/icons/d6bf"));
         assert_eq!(absolute(&lanterns.download), "https://elbengeist.moe/melonmc/api/mods/lanterns/download");
-        assert_eq!(lanterns.page(), "https://elbengeist.moe/melonmc/mods.html#mod=lanterns");
+        assert_eq!(lanterns.page(), "https://elbengeist.moe/melonmc/mod.html?id=lanterns");
+        assert_eq!((lanterns.size, lanterns.kind_keys()), (472, ("browse.side.both", "browse.code.data")));
         assert!(lanterns.matches("LIGHT", None) && lanterns.matches("", Some("decor")));
         assert!(!lanterns.matches("", Some("tech")) && !lanterns.matches("orchard", None));
     }
