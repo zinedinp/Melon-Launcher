@@ -29,7 +29,7 @@ const COLOURS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 80, 255], [255, 255
 const GLYPH_SCALE: f32 = 2.0;
 
 /// Controller glyphs and pictures, uploaded as they are first shown and
-/// kept: the 2D renderer frees no textures, and there are few.
+/// kept: there are few.
 #[derive(Default)]
 pub struct Glyphs {
     loaded: HashMap<&'static str, Option<(TextureId, [f32; 2])>>,

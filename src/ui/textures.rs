@@ -5,39 +5,71 @@ use melon_base::gfx::{Renderer2d, TextureId};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The biggest icon side that is uploaded as it is; larger ones are scaled down.
 const MAX_SIDE: u32 = 128;
+/// An icon not drawn for this long is freed (search results scrolled past).
+const UNUSED_FOR: Duration = Duration::from_secs(60);
+
+/// A key's texture and when it was last asked for.
+struct Loaded {
+    /// `None` while waiting for the upload or when there is no image.
+    texture: Option<TextureId>,
+    used: Instant,
+}
 
 #[derive(Default)]
 pub struct Textures {
-    /// By key; `None` while waiting for the upload or when there is no image.
-    loaded: HashMap<String, Option<TextureId>>,
+    loaded: HashMap<String, Loaded>,
     waiting: Vec<(String, RgbaImage)>,
+    /// Textures forgotten since the last frame, freed by the next.
+    dropped: Vec<TextureId>,
 }
 
 impl Textures {
     /// The texture for `key`; `load` runs once, the first time the key is asked for.
     pub fn get(&mut self, key: &str, load: impl FnOnce() -> Option<RgbaImage>) -> Option<TextureId> {
-        if let Some(known) = self.loaded.get(key) {
-            return *known;
+        let now = Instant::now();
+        if let Some(known) = self.loaded.get_mut(key) {
+            known.used = now;
+            return known.texture;
         }
         if let Some(image) = load() {
             self.waiting.push((key.to_owned(), image));
         }
-        self.loaded.insert(key.to_owned(), None);
+        self.loaded.insert(key.to_owned(), Loaded { texture: None, used: now });
         None
     }
 
     /// Forgets `key`, so a changed file is read again.
     pub fn forget(&mut self, key: &str) {
-        self.loaded.remove(key);
+        self.waiting.retain(|(waiting, _)| waiting != key);
+        if let Some(texture) = self.loaded.remove(key).and_then(|known| known.texture) {
+            self.dropped.push(texture);
+        }
     }
 
-    /// Uploads the images read since the last frame.
+    /// Uploads the images read since the last frame and frees those forgotten or long unused.
     pub fn update(&mut self, renderer: &mut Renderer2d) {
+        let now = Instant::now();
+        self.loaded.retain(|_, known| {
+            let keep = now.duration_since(known.used) < UNUSED_FOR;
+            if !keep && let Some(texture) = known.texture {
+                renderer.free_texture(texture);
+            }
+            keep
+        });
+        for texture in self.dropped.drain(..) {
+            renderer.free_texture(texture);
+        }
         for (key, image) in self.waiting.drain(..) {
-            self.loaded.insert(key, renderer.load_texture(&image).ok());
+            let texture = renderer.load_texture(&image).ok();
+            if let Some(known) = self.loaded.get_mut(&key) {
+                known.texture = texture;
+            } else if let Some(texture) = texture {
+                renderer.free_texture(texture);
+            }
         }
     }
 }

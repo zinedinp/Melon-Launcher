@@ -36,8 +36,10 @@ impl Heads {
         let Self { textures, skins } = self;
         skins.poll(|key, skin| {
             let head = skin.and_then(|skin| skin::head_from_skin(&skin.image));
-            if let Some(texture) = head.and_then(|head| renderer.load_texture(&head).ok()) {
-                textures.insert(key.clone(), texture);
+            if let Some(texture) = head.and_then(|head| renderer.load_texture(&head).ok())
+                && let Some(old) = textures.insert(key.clone(), texture)
+            {
+                renderer.free_texture(old);
             }
         });
         for account in accounts {
