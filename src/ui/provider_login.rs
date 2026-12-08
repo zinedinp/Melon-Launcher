@@ -83,7 +83,10 @@ impl ProviderDialog {
         let mut dialog = Self::new(cx, game_dir);
         dialog.resolving = None;
         let root = account.provider.root.as_str();
-        dialog.preset = PRESETS.iter().position(|p| p.address == root).unwrap_or(CUSTOM);
+        dialog.preset = PRESETS
+            .iter()
+            .position(|p| p.address == root)
+            .unwrap_or(CUSTOM);
         if dialog.preset == CUSTOM {
             dialog.address.set_value(root);
         }
@@ -142,7 +145,12 @@ impl ProviderDialog {
             password = format!("{password}:{}", code.trim());
         }
         let login = self.login.value().trim().to_owned();
-        self.handle = Some(auth::start_alt_login(provider, login, password, self.game_dir.clone()));
+        self.handle = Some(auth::start_alt_login(
+            provider,
+            login,
+            password,
+            self.game_dir.clone(),
+        ));
     }
 
     /// Takes in what the background threads reported.
@@ -214,9 +222,13 @@ impl ProviderDialog {
         let label = names[self.preset].clone();
         let current = self.preset;
         let busy = self.busy();
-        let picked = cx.dropdown("provider", Rect::new(x, y, inner, FIELD_H), &label, !busy, move || {
-            (names, Some(current))
-        });
+        let picked = cx.dropdown(
+            "provider",
+            Rect::new(x, y, inner, FIELD_H),
+            &label,
+            !busy,
+            move || (names, Some(current)),
+        );
         if let Some(index) = picked.filter(|i| *i != self.preset) {
             self.preset = index;
             self.needs_code = false;
@@ -232,7 +244,10 @@ impl ProviderDialog {
         }
         y += FIELD_H + 4.0;
         if self.preset == CUSTOM {
-            let event = cx.field(&mut self.address, Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H));
+            let event = cx.field(
+                &mut self.address,
+                Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H),
+            );
             if event.changed {
                 self.provider = None;
                 self.resolve_error = None;
@@ -251,20 +266,44 @@ impl ProviderDialog {
             (_, Some(provider)) if !provider.name_login => "provider.email_only",
             _ => "",
         };
-        submitted |= cx.field(&mut self.login, Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H)).submitted;
+        submitted |= cx
+            .field(
+                &mut self.login,
+                Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H),
+            )
+            .submitted;
         y += FIELD_H + 4.0;
-        submitted |= cx.field(&mut self.password, Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H)).submitted;
+        submitted |= cx
+            .field(
+                &mut self.password,
+                Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H),
+            )
+            .submitted;
         y += FIELD_H + 4.0;
         if self.needs_code {
-            submitted |= cx.field(&mut self.code, Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H)).submitted;
+            submitted |= cx
+                .field(
+                    &mut self.code,
+                    Rect::new(x + 1.0, y + 1.0, inner - 2.0, FIELD_H),
+                )
+                .submitted;
             y += FIELD_H + 4.0;
         }
         if !login_hint_key.is_empty() {
             cx.small_label(cx.t(login_hint_key), x, y, inner, theme::DIM);
             y += 10.0;
         }
-        let host = self.provider.as_ref().map_or_else(|| self.address(), |p| p.host().to_owned());
-        y += cx.paragraph(&cx.tf("provider.password_note", &[&host]), x, y, inner, theme::WARN) + 4.0;
+        let host = self
+            .provider
+            .as_ref()
+            .map_or_else(|| self.address(), |p| p.host().to_owned());
+        y += cx.paragraph(
+            &cx.tf("provider.password_note", &[&host]),
+            x,
+            y,
+            inner,
+            theme::WARN,
+        ) + 4.0;
         if let Some(error) = &self.error {
             let text = if error.starts_with("provider.") {
                 cx.tr.get(error).to_owned()
@@ -278,7 +317,11 @@ impl ProviderDialog {
         let buttons_y = rect.bottom() - PAD - BUTTON_H;
         let ok = Rect::new(rect.right() - PAD - 100.0, buttons_y, 100.0, BUTTON_H);
         let cancel = Rect::new(ok.x - GAP - 70.0, buttons_y, 70.0, BUTTON_H);
-        let label = if busy { "provider.signing_in" } else { "provider.sign_in" };
+        let label = if busy {
+            "provider.signing_in"
+        } else {
+            "provider.sign_in"
+        };
         if (cx.button(ok, cx.t(label), Btn::PRIMARY.enabled(!busy)) || submitted) && !busy {
             self.submit();
         }
@@ -309,7 +352,12 @@ impl ProviderDialog {
             if hot {
                 cx.pointer();
             }
-            cx.small(label, line.x + 4.0, y, if hot { theme::TEXT } else { theme::ACCENT });
+            cx.small(
+                label,
+                line.x + 4.0,
+                y,
+                if hot { theme::TEXT } else { theme::ACCENT },
+            );
             cx.tooltip(line, &url);
             if cx.clicked(line) {
                 melon_base::platform::open_url(&url);
@@ -326,7 +374,11 @@ impl ProviderDialog {
         y += cx.paragraph(cx.t("provider.choose_profile"), x, y, w, theme::DIM) + 6.0;
         let busy = self.handle.is_some();
         for profile in &pending.session.available_profiles {
-            if cx.button(Rect::new(x, y, w, BUTTON_H), &profile.name, Btn::NORMAL.enabled(!busy)) {
+            if cx.button(
+                Rect::new(x, y, w, BUTTON_H),
+                &profile.name,
+                Btn::NORMAL.enabled(!busy),
+            ) {
                 self.handle = Some(auth::start_alt_select(
                     pending.clone(),
                     profile.clone(),
@@ -339,7 +391,12 @@ impl ProviderDialog {
             y += cx.paragraph(error, x, y, w, theme::DANGER);
         }
         self.height = (y - rect.y + 8.0 + BUTTON_H + PAD).round();
-        let cancel = Rect::new(rect.right() - PAD - 70.0, rect.bottom() - PAD - BUTTON_H, 70.0, BUTTON_H);
+        let cancel = Rect::new(
+            rect.right() - PAD - 70.0,
+            rect.bottom() - PAD - BUTTON_H,
+            70.0,
+            BUTTON_H,
+        );
         if cx.button(cancel, cx.t("common.cancel"), Btn::NORMAL) {
             return Outcome::Cancelled;
         }

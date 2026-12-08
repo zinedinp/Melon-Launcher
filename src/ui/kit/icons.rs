@@ -41,57 +41,27 @@ pub const LOCK: Icon = &[
 
 /// Instance badges, 7x7: running.
 pub const BADGE_RUNNING: Icon = &[
-    "#......",
-    "###....",
-    "#####..",
-    "#######",
-    "#####..",
-    "###....",
-    "#......",
+    "#......", "###....", "#####..", "#######", "#####..", "###....", "#......",
 ];
 
 /// Instance badge: the last game crashed.
 pub const BADGE_CRASHED: Icon = &[
-    "...#...",
-    "..###..",
-    "..###..",
-    "...#...",
-    "...#...",
-    ".......",
-    "...#...",
+    "...#...", "..###..", "..###..", "...#...", "...#...", ".......", "...#...",
 ];
 
 /// Instance badge: a newer client is published.
 pub const BADGE_UPDATE: Icon = &[
-    "...#...",
-    "..###..",
-    ".#.#.#.",
-    "...#...",
-    "...#...",
-    "...#...",
-    ".......",
+    "...#...", "..###..", ".#.#.#.", "...#...", "...#...", "...#...", ".......",
 ];
 
 /// Instance badge: the client or assets are not downloaded yet.
 pub const BADGE_DOWNLOAD: Icon = &[
-    "...#...",
-    "...#...",
-    ".#.#.#.",
-    "..###..",
-    "...#...",
-    ".......",
-    "#######",
+    "...#...", "...#...", ".#.#.#.", "..###..", "...#...", ".......", "#######",
 ];
 
 /// Instance badge: it cannot start as it is.
 pub const BADGE_BLOCKED: Icon = &[
-    "..###..",
-    ".#...#.",
-    ".#...#.",
-    "#######",
-    "###.###",
-    "###.###",
-    "#######",
+    "..###..", ".#...#.", ".#...#.", "#######", "###.###", "###.###", "#######",
 ];
 
 pub const DOWNLOAD: Icon = &[
@@ -166,22 +136,10 @@ pub const CROSS: Icon = &[
     ".........",
 ];
 
-pub const CHEVRON_DOWN: Icon = &[
-    ".......",
-    "#.....#",
-    ".#...#.",
-    "..#.#..",
-    "...#...",
-];
+pub const CHEVRON_DOWN: Icon = &[".......", "#.....#", ".#...#.", "..#.#..", "...#..."];
 
 pub const CHEVRON_RIGHT: Icon = &[
-    ".#...",
-    "..#..",
-    "...#.",
-    "....#",
-    "...#.",
-    "..#..",
-    ".#...",
+    ".#...", "..#..", "...#.", "....#", "...#.", "..#..", ".#...",
 ];
 
 pub const LINK: Icon = &[
@@ -198,5 +156,8 @@ pub const LINK: Icon = &[
 
 /// Width and height in pixels.
 pub fn size(icon: Icon) -> (f32, f32) {
-    (icon.first().map_or(0, |row| row.len()) as f32, icon.len() as f32)
+    (
+        icon.first().map_or(0, |row| row.len()) as f32,
+        icon.len() as f32,
+    )
 }

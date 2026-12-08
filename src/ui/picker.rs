@@ -34,7 +34,9 @@ impl Picker {
     /// Asks for a file ending in `extension`, unless a dialog is already open.
     pub fn file(&mut self, pick: Pick, title: &str, extension: &str) {
         let (title, extension) = (title.to_owned(), extension.to_owned());
-        self.start(pick, move || melon_base::platform::pick_file(&title, &extension));
+        self.start(pick, move || {
+            melon_base::platform::pick_file(&title, &extension)
+        });
     }
 
     /// Asks for a folder, unless a dialog is already open.

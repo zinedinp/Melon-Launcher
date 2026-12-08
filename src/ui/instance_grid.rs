@@ -1,5 +1,6 @@
 //! The left half: instances as tiles, row by row, in groups.
 
+use super::kit::Rect;
 use super::kit::icons;
 use super::kit::theme;
 use super::kit::{Btn, Cx, SMALL};
@@ -7,7 +8,6 @@ use super::shell::{Action, Purpose, Shell, Status};
 use super::textures;
 use crate::play::{Blocked, PlayState};
 use crate::store::instances::Instance;
-use super::kit::Rect;
 
 const TILE_W: f32 = 74.0;
 const TILE_H: f32 = 56.0;
@@ -42,30 +42,60 @@ impl Shell {
             None => cx.initial(rect, &instance.id, &instance.name),
         }
         if instance.is_java() {
-            cx.fill(Rect::new(rect.x, rect.bottom() - 3.0, rect.w, 3.0), theme::JAVA);
+            cx.fill(
+                Rect::new(rect.x, rect.bottom() - 3.0, rect.w, 3.0),
+                theme::JAVA,
+            );
         }
     }
 
-    pub(super) fn instance_grid(&mut self, cx: &mut Cx, area: Rect, status: &Status, out: &mut Vec<Action>) {
+    pub(super) fn instance_grid(
+        &mut self,
+        cx: &mut Cx,
+        area: Rect,
+        status: &Status,
+        out: &mut Vec<Action>,
+    ) {
         cx.frame(area, theme::PANEL, theme::EDGE);
-        cx.small(&cx.t("instances.title").to_uppercase(), area.x + 8.0, area.y + 8.0, theme::DIM);
+        cx.small(
+            &cx.t("instances.title").to_uppercase(),
+            area.x + 8.0,
+            area.y + 8.0,
+            theme::DIM,
+        );
         let add = Rect::new(area.right() - 62.0, area.y + 3.0, 58.0, 16.0);
         if cx.button(add, cx.t("instances.new"), Btn::GHOST.icon(icons::PLUS)) {
             self.open_prompt(cx, Purpose::NewInstance, "");
         }
-        cx.fill(Rect::new(area.x + 1.0, area.y + HEADER_H - 1.0, area.w - 2.0, 1.0), theme::EDGE);
+        cx.fill(
+            Rect::new(area.x + 1.0, area.y + HEADER_H - 1.0, area.w - 2.0, 1.0),
+            theme::EDGE,
+        );
 
-        let list = Rect::new(area.x + 1.0, area.y + HEADER_H, area.w - 2.0, area.h - HEADER_H - 1.0);
+        let list = Rect::new(
+            area.x + 1.0,
+            area.y + HEADER_H,
+            area.w - 2.0,
+            area.h - HEADER_H - 1.0,
+        );
         if self.instances.is_empty() {
             let y = list.y + 20.0;
-            cx.paragraph(cx.t("instances.empty"), list.x + 10.0, y, list.w - 20.0, theme::DIM);
+            cx.paragraph(
+                cx.t("instances.empty"),
+                list.x + 10.0,
+                y,
+                list.w - 20.0,
+                theme::DIM,
+            );
             return;
         }
 
         let mut groups: Vec<(Option<String>, Vec<Instance>)> = Vec::new();
         for instance in &self.instances {
             match groups.last_mut() {
-                Some((group, members)) if *group == instance.group => members.push(instance.clone()),
+                Some((group, members)) if *group == instance.group => {
+                    members.push(instance.clone())
+                }
                 _ => groups.push((instance.group.clone(), vec![instance.clone()])),
             }
         }
@@ -79,7 +109,11 @@ impl Shell {
             .iter()
             .map(|(group, members)| {
                 let header = if named { GROUP_H } else { 0.0 };
-                let rows = if folded(self, group) { 0 } else { members.len().div_ceil(columns) };
+                let rows = if folded(self, group) {
+                    0
+                } else {
+                    members.len().div_ceil(columns)
+                };
                 header + rows as f32 * TILE_H + 4.0
             })
             .sum::<f32>()
@@ -97,15 +131,29 @@ impl Shell {
                     cx.pointer();
                 }
                 let color = if hot { theme::TEXT } else { theme::DIM };
-                let icon = if is_folded { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
-                cx.icon(icon, header.x + 5.0, header.y + if is_folded { 4.0 } else { 6.0 }, color);
+                let icon = if is_folded {
+                    icons::CHEVRON_RIGHT
+                } else {
+                    icons::CHEVRON_DOWN
+                };
+                cx.icon(
+                    icon,
+                    header.x + 5.0,
+                    header.y + if is_folded { 4.0 } else { 6.0 },
+                    color,
+                );
                 let name = match &group {
                     Some(name) => name.clone(),
                     None => cx.t("instances.ungrouped").to_owned(),
                 };
                 let w = cx.text(&name, header.x + 16.0, header.y + 4.0, color);
                 let count = members.len().to_string();
-                cx.small(&count, header.x + 16.0 + w + 5.0, header.y + 5.0, theme::FAINT);
+                cx.small(
+                    &count,
+                    header.x + 16.0 + w + 5.0,
+                    header.y + 5.0,
+                    theme::FAINT,
+                );
                 if cx.clicked(header) {
                     let key = group.clone().unwrap_or_default();
                     if is_folded {
@@ -169,12 +217,26 @@ impl Shell {
         } else if hot {
             cx.frame(tile, theme::HOVER, theme::EDGE);
         }
-        let icon = Rect::new(tile.x + ((tile.w - ICON) / 2.0).floor(), tile.y + 6.0, ICON, ICON);
+        let icon = Rect::new(
+            tile.x + ((tile.w - ICON) / 2.0).floor(),
+            tile.y + 6.0,
+            ICON,
+            ICON,
+        );
         self.instance_icon(cx, instance, icon);
         let name = cx.fit(&instance.name, (tile.w - 4.0) / SMALL);
         let w = cx.text_width(&name) * SMALL;
-        let color = if selected || hot { theme::TEXT } else { theme::DIM };
-        cx.small(&name, tile.x + (tile.w - w) / 2.0, icon.bottom() + 6.0, color);
+        let color = if selected || hot {
+            theme::TEXT
+        } else {
+            theme::DIM
+        };
+        cx.small(
+            &name,
+            tile.x + (tile.w - w) / 2.0,
+            icon.bottom() + 6.0,
+            color,
+        );
         if name != instance.name {
             cx.tooltip(tile, &instance.name);
         }
@@ -206,7 +268,10 @@ fn draw_badge(cx: &mut Cx, tile: Rect, badge: &Badge) {
     let text = match badge {
         Badge::Running => cx.t("badge.running").to_owned(),
         Badge::Crashed(code) => cx.tf("badge.crashed", &[code]),
-        Badge::Update => cx.tf("badge.update", &[&crate::catalog::latest_game().unwrap_or_default()]),
+        Badge::Update => cx.tf(
+            "badge.update",
+            &[&crate::catalog::latest_game().unwrap_or_default()],
+        ),
         Badge::Download => cx.t("badge.download").to_owned(),
         Badge::Blocked(why) => cx.t(why.key()).to_owned(),
     };

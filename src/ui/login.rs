@@ -187,7 +187,12 @@ impl LoginFlow {
             };
             let hint = cx.t(hint);
             let hint_w = cx.text_width(hint) * super::kit::SMALL;
-            cx.small(hint, rect.x + (rect.w - hint_w) / 2.0, y + CODE_BOX_H + GAP, color);
+            cx.small(
+                hint,
+                rect.x + (rect.w - hint_w) / 2.0,
+                y + CODE_BOX_H + GAP,
+                color,
+            );
             if cx.clicked(code_box) {
                 melon_base::platform::copy_to_clipboard(code);
                 self.copied_at = Some(Instant::now());
@@ -199,7 +204,11 @@ impl LoginFlow {
             90.0,
             BUTTON_H,
         );
-        let label = if code.is_some() { "common.cancel" } else { "common.ok" };
+        let label = if code.is_some() {
+            "common.cancel"
+        } else {
+            "common.ok"
+        };
         if cx.button(button, cx.t(label), Btn::NORMAL) {
             self.handle = None;
             self.state = LoginState::Idle;

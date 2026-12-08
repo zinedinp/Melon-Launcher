@@ -3,8 +3,8 @@
 // TODO: check the market's Ed25519 signature of a download (`/public-key`): each download is
 // signed anew, so its hash differs every time and can't be compared.
 
-use crate::content::sources::{Record, Site, Sources};
 use super::{Job, get_json, safe_file_name};
+use crate::content::sources::{Record, Site, Sources};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -18,7 +18,15 @@ pub const API_VERSION: &str = "0.1.0";
 /// Results per page.
 pub const PAGE: usize = 24;
 /// The market's categories, as its search takes them.
-pub const CATEGORIES: [&str; 7] = ["Admin Tools", "Economy", "Fun", "World Management", "Utilities", "Chat", "Other"];
+pub const CATEGORIES: [&str; 7] = [
+    "Admin Tools",
+    "Economy",
+    "Fun",
+    "World Management",
+    "Utilities",
+    "Chat",
+    "Other",
+];
 
 /// A plugin as the market lists it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -50,7 +58,13 @@ impl Plugin {
 /// Free plugins for Melon's plugin API matching `text`, page `page` (from 1).
 pub fn search(text: &str, category: Option<&str>, page: usize) -> Result<Vec<Plugin>, String> {
     let (page, limit) = (page.to_string(), PAGE.to_string());
-    let mut query = vec![("q", text), ("page", page.as_str()), ("limit", limit.as_str()), ("type", "free"), ("api_version", API_VERSION)];
+    let mut query = vec![
+        ("q", text),
+        ("page", page.as_str()),
+        ("limit", limit.as_str()),
+        ("type", "free"),
+        ("api_version", API_VERSION),
+    ];
     if let Some(category) = category {
         query.push(("category", category));
     }
@@ -91,7 +105,12 @@ pub fn install(dir: PathBuf, plugin: Plugin) -> Job<PathBuf> {
     Job::spawn(move |progress| {
         let file = plugin.file_name();
         let dest = dir.join(&file);
-        super::download(&format!("{REST}/plugins/{}/download", plugin.public_id), &dest, None, progress)?;
+        super::download(
+            &format!("{REST}/plugins/{}/download", plugin.public_id),
+            &dest,
+            None,
+            progress,
+        )?;
         let record = Record {
             site: Site::Pumpkin,
             project: plugin.public_id.clone(),
@@ -113,17 +132,29 @@ mod tests {
 
     #[test]
     fn a_search_answer_is_read() {
-        let plugins: Vec<Plugin> = serde_json::from_str(include_str!("fixtures/market_search.json")).unwrap();
+        let plugins: Vec<Plugin> =
+            serde_json::from_str(include_str!("fixtures/market_search.json")).unwrap();
         assert_eq!(plugins.len(), 2);
         assert_eq!(plugins[0].name, "PumpkinEssentials");
         assert_eq!(plugins[0].api_version.as_deref(), Some("0.1.0"));
-        assert!(plugins[0].preview_url.as_deref().is_some_and(|u| u.ends_with(".webp")));
+        assert!(
+            plugins[0]
+                .preview_url
+                .as_deref()
+                .is_some_and(|u| u.ends_with(".webp"))
+        );
         assert_eq!(plugins[0].file_name(), "PumpkinEssentials.wasm");
     }
 
     #[test]
     fn a_description_starts_at_its_first_paragraph() {
-        assert_eq!(first_paragraph("# Title\n\nSays hello\nto all.\n\nMore"), "Says hello to all.");
-        assert_eq!(first_paragraph("\n\nSays hello\nto all."), "Says hello to all.");
+        assert_eq!(
+            first_paragraph("# Title\n\nSays hello\nto all.\n\nMore"),
+            "Says hello to all."
+        );
+        assert_eq!(
+            first_paragraph("\n\nSays hello\nto all."),
+            "Says hello to all."
+        );
     }
 }

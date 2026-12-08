@@ -113,9 +113,16 @@ struct Listed<'a> {
 pub fn dest(home: &Path, name: &str) -> PathBuf {
     let safe: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    home.join("exports").join(format!("{safe}-{}.zip", stamp(crate::store::now_secs())))
+    home.join("exports")
+        .join(format!("{safe}-{}.zip", stamp(crate::store::now_secs())))
 }
 
 /// `YYYY-MM-DD-HHMMSS` in UTC.
@@ -132,12 +139,20 @@ fn stamp(secs: u64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}-{:02}{:02}{:02}", rest / 3600, rest / 60 % 60, rest % 60)
+    format!(
+        "{year:04}-{month:02}-{day:02}-{:02}{:02}{:02}",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
 }
 
 /// The files below `dir` as (path, `/`-separated name below `dir`).
 fn files_below(dir: &Path) -> Vec<(PathBuf, String)> {
-    melon_base::shaderpack::walk(dir).into_iter().map(|name| (dir.join(&name), name)).collect()
+    melon_base::shaderpack::walk(dir)
+        .into_iter()
+        .map(|name| (dir.join(&name), name))
+        .collect()
 }
 
 /// Writes `pack` to `dest` and returns how many files went in.
@@ -158,7 +173,11 @@ pub fn write(pack: &Pack, dest: &Path) -> Result<usize, String> {
     }
     let plugin_dir = pack.game_dir.join(Kind::Plugins.folder());
     if pack.parts.contains(Parts::PLUGINS) {
-        for entry in pack.plugins.iter().filter(|e| e.from_mod.is_none() && !e.paid) {
+        for entry in pack
+            .plugins
+            .iter()
+            .filter(|e| e.from_mod.is_none() && !e.paid)
+        {
             listed.push(list(Kind::Plugins, entry, &mut files));
         }
         let record = plugin_dir.join(sources::FILE);
@@ -168,7 +187,11 @@ pub fn write(pack: &Pack, dest: &Path) -> Result<usize, String> {
     }
     if pack.parts.contains(Parts::PLUGIN_DATA) {
         let data = plugin_dir.join(plugins::DATA);
-        files.extend(files_below(&data).into_iter().map(|(path, below)| (path, format!("plugins/{}/{below}", plugins::DATA))));
+        files.extend(
+            files_below(&data)
+                .into_iter()
+                .map(|(path, below)| (path, format!("plugins/{}/{below}", plugins::DATA))),
+        );
     }
     if pack.parts.contains(Parts::SHADERS) {
         let shader_dir = pack.game_dir.join(Kind::Shaders.folder());
@@ -186,7 +209,11 @@ pub fn write(pack: &Pack, dest: &Path) -> Result<usize, String> {
     }
     if pack.parts.contains(Parts::CONFIGS) {
         let config = pack.game_dir.join("config");
-        files.extend(files_below(&config).into_iter().map(|(path, below)| (path, format!("config/{below}"))));
+        files.extend(
+            files_below(&config)
+                .into_iter()
+                .map(|(path, below)| (path, format!("config/{below}"))),
+        );
     }
     if pack.parts.contains(Parts::OPTIONS)
         && let Some(options) = pack.options.as_ref().filter(|o| o.is_file())
@@ -215,7 +242,11 @@ pub fn write(pack: &Pack, dest: &Path) -> Result<usize, String> {
 fn list<'a>(kind: Kind, entry: &'a Entry, files: &mut Vec<(PathBuf, String)>) -> Listed<'a> {
     let name = format!("{}/{}", kind.folder(), file_name(&entry.path));
     if entry.path.is_dir() {
-        files.extend(files_below(&entry.path).into_iter().map(|(path, below)| (path, format!("{name}/{below}"))));
+        files.extend(
+            files_below(&entry.path)
+                .into_iter()
+                .map(|(path, below)| (path, format!("{name}/{below}"))),
+        );
     } else {
         files.push((entry.path.clone(), name.clone()));
     }
@@ -231,27 +262,41 @@ fn list<'a>(kind: Kind, entry: &'a Entry, files: &mut Vec<(PathBuf, String)>) ->
         id: entry.id.as_deref(),
         api: entry.api.as_deref(),
         enabled: entry.enabled,
-        sha256: entry.path.is_file().then(|| crate::cdn::sha256_file(&entry.path)).flatten(),
+        sha256: entry
+            .path
+            .is_file()
+            .then(|| crate::cdn::sha256_file(&entry.path))
+            .flatten(),
         source: entry.source.as_ref(),
     }
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn write_zip(path: &Path, manifest: &[u8], files: &[(PathBuf, String)]) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());
     let file = std::fs::File::create(path).map_err(fail)?;
     let mut zip = zip::ZipWriter::new(file);
-    let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    zip.start_file(MANIFEST, deflated).map_err(|e| e.to_string())?;
+    let deflated = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file(MANIFEST, deflated)
+        .map_err(|e| e.to_string())?;
     zip.write_all(manifest).map_err(fail)?;
     for (source, name) in files {
-        let packed = [".zip", ".png", ".jar"].iter().any(|ext| name.to_ascii_lowercase().ends_with(ext));
-        zip.start_file(name.as_str(), if packed { stored } else { deflated }).map_err(|e| e.to_string())?;
-        let mut from = std::fs::File::open(source).map_err(|e| format!("{}: {e}", source.display()))?;
+        let packed = [".zip", ".png", ".jar"]
+            .iter()
+            .any(|ext| name.to_ascii_lowercase().ends_with(ext));
+        zip.start_file(name.as_str(), if packed { stored } else { deflated })
+            .map_err(|e| e.to_string())?;
+        let mut from =
+            std::fs::File::open(source).map_err(|e| format!("{}: {e}", source.display()))?;
         std::io::copy(&mut from, &mut zip).map_err(fail)?;
     }
     zip.finish().map_err(|e| e.to_string())?;
@@ -265,8 +310,19 @@ mod tests {
 
     #[test]
     fn the_list_names_versions_and_marks_switched_off_mods() {
-        let on = Entry { name: "Hello".into(), version: "1.0".into(), id: Some("hello".into()), enabled: Some(true), ..Entry::default() };
-        let off = Entry { name: "Bye".into(), version: "2".into(), enabled: Some(false), ..Entry::default() };
+        let on = Entry {
+            name: "Hello".into(),
+            version: "1.0".into(),
+            id: Some("hello".into()),
+            enabled: Some(true),
+            ..Entry::default()
+        };
+        let off = Entry {
+            name: "Bye".into(),
+            version: "2".into(),
+            enabled: Some(false),
+            ..Entry::default()
+        };
         let text = list_text(&[on, off], |e| (e.name == "Hello").then(|| "ab".to_owned()));
         assert_eq!(text, "Hello 1.0 (hello) sha256:ab\nBye 2 [off]");
     }
@@ -280,7 +336,12 @@ mod tests {
     #[test]
     fn a_modpack_leaves_out_caches_mod_copies_and_paid_plugins() {
         let dir = crate::store::scratch("export");
-        for sub in ["mods/.cache/x", "plugins/data/Free", "config/hello", "shaderpacks/BSL/shaders"] {
+        for sub in [
+            "mods/.cache/x",
+            "plugins/data/Free",
+            "config/hello",
+            "shaderpacks/BSL/shaders",
+        ] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         std::fs::write(dir.join("mods/hello.zip"), b"zip").unwrap();
@@ -292,18 +353,32 @@ mod tests {
         std::fs::write(dir.join("config/hello/settings.toml"), b"b = 2").unwrap();
         std::fs::write(dir.join("shaderpacks/BSL/shaders/final.fsh"), b"").unwrap();
         std::fs::write(dir.join("shaderpacks/BSL.txt"), b"SHADOWS=false").unwrap();
-        let entry = |path: &str, name: &str| Entry { path: dir.join(path), file: name.into(), name: name.into(), ..Entry::default() };
+        let entry = |path: &str, name: &str| Entry {
+            path: dir.join(path),
+            file: name.into(),
+            name: name.into(),
+            ..Entry::default()
+        };
         let pack = Pack {
             name: "Test".into(),
             game: "0.9.7".into(),
             engine: "melon".into(),
             game_dir: dir.clone(),
             options: None,
-            mods: vec![Entry { id: Some("hello".into()), ..entry("mods/hello.zip", "hello.zip") }],
+            mods: vec![Entry {
+                id: Some("hello".into()),
+                ..entry("mods/hello.zip", "hello.zip")
+            }],
             plugins: vec![
-                Entry { from_mod: Some("Hello".into()), ..entry("plugins/hello.wasm", "hello.wasm") },
+                Entry {
+                    from_mod: Some("Hello".into()),
+                    ..entry("plugins/hello.wasm", "hello.wasm")
+                },
                 entry("plugins/Free.wasm", "Free.wasm"),
-                Entry { paid: true, ..entry("plugins/Paid.wasm", "Paid.wasm") },
+                Entry {
+                    paid: true,
+                    ..entry("plugins/Paid.wasm", "Paid.wasm")
+                },
             ],
             shaders: vec![entry("shaderpacks/BSL", "BSL")],
             parts: Parts::default(),
@@ -312,7 +387,11 @@ mod tests {
         assert!(file_name(&dest).starts_with("My_Pack-"));
         write(&pack, &dest).unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&dest).unwrap()).unwrap();
-        let mut names: Vec<String> = zip.file_names().filter_map(Result::ok).map(std::borrow::Cow::into_owned).collect();
+        let mut names: Vec<String> = zip
+            .file_names()
+            .filter_map(Result::ok)
+            .map(std::borrow::Cow::into_owned)
+            .collect();
         names.sort();
         assert_eq!(
             names,
@@ -327,7 +406,10 @@ mod tests {
             ]
         );
         let mut manifest = String::new();
-        zip.by_name(MANIFEST).unwrap().read_to_string(&mut manifest).unwrap();
+        zip.by_name(MANIFEST)
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
         let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
         assert_eq!(manifest["entries"].as_array().unwrap().len(), 3);
         assert_eq!(manifest["entries"][0]["sha256"].as_str().unwrap().len(), 64);

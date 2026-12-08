@@ -130,7 +130,11 @@ pub fn game_url_for(cdn: &Cdn, version: &str) -> String {
 
 /// File name of the launcher on the CDN.
 pub fn launcher_bin() -> &'static str {
-    if cfg!(windows) { "melon-launcher.exe" } else { "melon-launcher" }
+    if cfg!(windows) {
+        "melon-launcher.exe"
+    } else {
+        "melon-launcher"
+    }
 }
 
 /// Directory of a launcher version: `…/cdn/launcher/<version>/<os-arch>/`.
@@ -213,7 +217,11 @@ fn expected_sha(
 }
 
 /// Fetches launcher `version` to `dest`, verified like a game client.
-pub fn fetch_launcher(version: &str, dest: &Path, progress: &dyn Fn(Progress)) -> Result<(), String> {
+pub fn fetch_launcher(
+    version: &str,
+    dest: &Path,
+    progress: &dyn Fn(Progress),
+) -> Result<(), String> {
     if !safe_version(version) {
         return Err(format!("bad version {version}"));
     }
@@ -439,14 +447,20 @@ pub(crate) mod tests {
             key: key_line(PY_KEY).unwrap().into(),
         };
         assert_eq!(cdn.verify(b"Melon CDN test vector\n", PY_SIGNATURE), Ok(()));
-        assert!(cdn.verify(b"Melon CDN test vector!\n", PY_SIGNATURE).is_err());
+        assert!(
+            cdn.verify(b"Melon CDN test vector!\n", PY_SIGNATURE)
+                .is_err()
+        );
     }
 
     #[test]
     fn the_official_key_verifies_the_build_servers_key() {
         let signature = "untrusted comment: signature from the Melon CDN key\nRUSCE+X5fx1YD4W+hKyo0CESUO6XrDaFn6zQRKbnJ/EwsdF0oTIKCSytLNkMmw/QeP7pU0CCzU7zbBSOVLPO+NrE5emnPMhvxwo=\ntrusted comment: timestamp:1795465221\tfile:tmp.FrDr40YlgW\thashed\neiR/T06N6LTEVA7wwZuaBxjyU4xFeqn9kR2Hb503ncUDHYMVCF3CKjYJARK3ylQ5/ohC4Hebsuuarq6evKh1Ag==\n";
         assert_eq!(key_line(OFFICIAL_KEY), Some(OFFICIAL_KEY));
-        assert_eq!(Cdn::official().verify(b"real key check\n", signature), Ok(()));
+        assert_eq!(
+            Cdn::official().verify(b"real key check\n", signature),
+            Ok(())
+        );
     }
 
     #[test]
@@ -455,8 +469,17 @@ pub(crate) mod tests {
         let signature = key.sign(b"{\"latest\":{}}");
         assert_eq!(key.cdn().verify(b"{\"latest\":{}}", &signature), Ok(()));
         assert!(key.cdn().verify(b"{\"latest\":{ }}", &signature).is_err());
-        assert!(TestKey::new().cdn().verify(b"{\"latest\":{}}", &signature).is_err());
-        assert!(key.cdn().verify(b"{\"latest\":{}}", "not a signature").is_err());
+        assert!(
+            TestKey::new()
+                .cdn()
+                .verify(b"{\"latest\":{}}", &signature)
+                .is_err()
+        );
+        assert!(
+            key.cdn()
+                .verify(b"{\"latest\":{}}", "not a signature")
+                .is_err()
+        );
     }
 
     #[test]
@@ -470,11 +493,20 @@ pub(crate) mod tests {
             ..Settings::default()
         });
         assert_eq!(custom.origin, "https://mirror.test/cdn");
-        assert_eq!(custom, Cdn { origin: custom.origin.clone(), ..key.cdn() });
+        assert_eq!(
+            custom,
+            Cdn {
+                origin: custom.origin.clone(),
+                ..key.cdn()
+            }
+        );
         let bad_key = Cdn::from_settings(&Settings {
             cdn_public_key: Some("not a key".into()),
             ..Settings::default()
         });
-        assert_eq!(bad_key.key, OFFICIAL_KEY, "an unreadable key falls back to the official one");
+        assert_eq!(
+            bad_key.key, OFFICIAL_KEY,
+            "an unreadable key falls back to the official one"
+        );
     }
 }

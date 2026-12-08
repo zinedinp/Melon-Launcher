@@ -75,8 +75,16 @@ impl Progress {
     /// is drawn outside it; Copy takes the whole text.
     pub fn frame(&self, cx: &mut Cx) -> bool {
         let w = PANEL_W.min(cx.width() - 16.0) - PAD * 2.0;
-        let log: Vec<String> = self.lines.iter().flat_map(|line| cx.ui.wrap_path(line, w / SMALL)).collect();
-        let error_lines = self.error.as_deref().map(|e| cx.ui.wrap(e, w / SMALL)).unwrap_or_default();
+        let log: Vec<String> = self
+            .lines
+            .iter()
+            .flat_map(|line| cx.ui.wrap_path(line, w / SMALL))
+            .collect();
+        let error_lines = self
+            .error
+            .as_deref()
+            .map(|e| cx.ui.wrap(e, w / SMALL))
+            .unwrap_or_default();
         let error_step = LINE * SMALL;
         let foot = |error_rows: usize| match self.error {
             Some(_) => LINE + 2.0 + error_rows as f32 * error_step + GAP + BUTTON_H,
@@ -90,7 +98,10 @@ impl Progress {
         while error_rows > 1 && log_rows as f32 * LINE + foot(error_rows) > room {
             error_rows -= 1;
         }
-        let rect = panel(cx, PAD * 2.0 + LINE + GAP + log_rows as f32 * LINE + GAP + foot(error_rows));
+        let rect = panel(
+            cx,
+            PAD * 2.0 + LINE + GAP + log_rows as f32 * LINE + GAP + foot(error_rows),
+        );
         let x = rect.x + PAD;
         let mut y = rect.y + PAD;
         cx.clip(rect);
@@ -107,7 +118,10 @@ impl Progress {
             cx.fill(bar, theme::FIELD);
             if let Some((done, total)) = self.bytes {
                 let fraction = (done as f32 / total.max(1) as f32).clamp(0.0, 1.0);
-                cx.fill(Rect::new(bar.x, bar.y, (bar.w * fraction).round(), bar.h), theme::ACCENT_FILL);
+                cx.fill(
+                    Rect::new(bar.x, bar.y, (bar.w * fraction).round(), bar.h),
+                    theme::ACCENT_FILL,
+                );
             }
             cx.unclip();
             return false;
@@ -168,13 +182,20 @@ impl CrashReport {
             .collect();
         let lines = &lines[lines.len().saturating_sub(TAIL_LINES + 4)..];
         let step = LINE * super::kit::SMALL + 1.0;
-        let rect = panel(cx, PAD * 2.0 + LINE + GAP + lines.len() as f32 * step + GAP + BUTTON_H);
+        let rect = panel(
+            cx,
+            PAD * 2.0 + LINE + GAP + lines.len() as f32 * step + GAP + BUTTON_H,
+        );
         let x = rect.x + PAD;
         let title = cx.tf("crash.title", &[&self.code]);
         cx.label(&title, x, rect.y + PAD, width, theme::DANGER);
         let top = rect.y + PAD + LINE + GAP;
         for (i, line) in lines.iter().enumerate() {
-            let color = if i + 1 == lines.len() { theme::TEXT } else { theme::DIM };
+            let color = if i + 1 == lines.len() {
+                theme::TEXT
+            } else {
+                theme::DIM
+            };
             cx.small(line, x, top + i as f32 * step, color);
         }
         let y = rect.bottom() - PAD - BUTTON_H;
@@ -214,18 +235,31 @@ impl ModProblems {
             .iter()
             .map(|problem| match problem {
                 Problem::Duplicate { id } => tr.format("mods.problem.duplicate", &[id]),
-                Problem::Missing { id, dependency, req } => {
-                    tr.format("mods.problem.missing", &[id, dependency, &req.to_string()])
-                }
-                Problem::WrongVersion { id, dependency, req, found } => {
-                    tr.format("mods.problem.version", &[id, dependency, &req.to_string(), &found.to_string()])
-                }
-                Problem::WrongSide { id, dependency, side: wanted } => {
-                    tr.format("mods.problem.side", &[id, dependency, side(*wanted)])
-                }
-                Problem::Incompatible { id, other, found, .. } => {
-                    tr.format("mods.problem.incompatible", &[id, other, &found.to_string()])
-                }
+                Problem::Missing {
+                    id,
+                    dependency,
+                    req,
+                } => tr.format("mods.problem.missing", &[id, dependency, &req.to_string()]),
+                Problem::WrongVersion {
+                    id,
+                    dependency,
+                    req,
+                    found,
+                } => tr.format(
+                    "mods.problem.version",
+                    &[id, dependency, &req.to_string(), &found.to_string()],
+                ),
+                Problem::WrongSide {
+                    id,
+                    dependency,
+                    side: wanted,
+                } => tr.format("mods.problem.side", &[id, dependency, side(*wanted)]),
+                Problem::Incompatible {
+                    id, other, found, ..
+                } => tr.format(
+                    "mods.problem.incompatible",
+                    &[id, other, &found.to_string()],
+                ),
             })
             .collect();
         Self { lines }
@@ -243,7 +277,13 @@ impl ModProblems {
         let text_h = (intro.len() + lines.len()) as f32 * step + GAP;
         let rect = panel(cx, PAD * 2.0 + LINE + GAP + text_h + GAP + BUTTON_H);
         let x = rect.x + PAD;
-        cx.label(cx.t("mods.problems.title"), x, rect.y + PAD, width, theme::DANGER);
+        cx.label(
+            cx.t("mods.problems.title"),
+            x,
+            rect.y + PAD,
+            width,
+            theme::DANGER,
+        );
         let mut y = rect.y + PAD + LINE + GAP;
         for line in &intro {
             cx.small(line, x, y, theme::DIM);

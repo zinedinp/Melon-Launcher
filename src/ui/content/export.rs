@@ -26,7 +26,11 @@ impl ContentMenu {
         self.export.job = None;
         match done {
             Ok((path, files)) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 self.say(cx.tf("export.done", &[&name, &files.to_string()]));
                 if let Some(dir) = path.parent() {
                     melon_base::platform::open_dir(dir);
@@ -58,47 +62,103 @@ impl ContentMenu {
         let copy = Rect::new(left.x, left.bottom() - BUTTON_H, 110.0, BUTTON_H);
         let box_rect = Rect::new(left.x, y + 2.0, left.w, copy.y - 6.0 - y - 2.0);
         cx.frame(box_rect, theme::FIELD, theme::EDGE);
-        let inner = Rect::new(box_rect.x + 6.0, box_rect.y + 6.0, box_rect.w - 12.0, box_rect.h - 12.0);
-        let lines: Vec<&str> = if mods.is_empty() { Vec::new() } else { text.lines().collect() };
+        let inner = Rect::new(
+            box_rect.x + 6.0,
+            box_rect.y + 6.0,
+            box_rect.w - 12.0,
+            box_rect.h - 12.0,
+        );
+        let lines: Vec<&str> = if mods.is_empty() {
+            Vec::new()
+        } else {
+            text.lines().collect()
+        };
         let line_h = LINE * SMALL + 2.0;
         let content_h = lines.len() as f32 * line_h;
         let mut scroll = std::mem::take(&mut self.export.scroll);
         let top = scroll.begin(cx, inner, content_h);
         if lines.is_empty() {
-            cx.paragraph(cx.t("content.no_mods"), inner.x, inner.y, inner.w, theme::DIM);
+            cx.paragraph(
+                cx.t("content.no_mods"),
+                inner.x,
+                inner.y,
+                inner.w,
+                theme::DIM,
+            );
         }
         for (i, line) in lines.iter().enumerate() {
-            cx.small_label(line, inner.x, top + i as f32 * line_h, inner.w - 4.0, theme::TEXT);
+            cx.small_label(
+                line,
+                inner.x,
+                top + i as f32 * line_h,
+                inner.w - 4.0,
+                theme::TEXT,
+            );
         }
         scroll.end(cx, inner, content_h);
         self.export.scroll = scroll;
-        if cx.button(copy, cx.t("export.copy_list"), Btn::NORMAL.enabled(!mods.is_empty())) {
+        if cx.button(
+            copy,
+            cx.t("export.copy_list"),
+            Btn::NORMAL.enabled(!mods.is_empty()),
+        ) {
             melon_base::platform::copy_to_clipboard(&text);
             self.say(cx.t("content.copied"));
         }
         if pending {
-            cx.small_label(cx.t("export.hashing"), copy.right() + 8.0, copy.y + 5.0, left.right() - copy.right() - 8.0, theme::FAINT);
+            cx.small_label(
+                cx.t("export.hashing"),
+                copy.right() + 8.0,
+                copy.y + 5.0,
+                left.right() - copy.right() - 8.0,
+                theme::FAINT,
+            );
         }
 
         let mut y = cx.section(cx.t("export.modpack"), right.x, right.y, right.w);
         y += cx.paragraph(cx.t("export.modpack_hint"), right.x, y, right.w, theme::DIM) + 8.0;
-        cx.small_label(cx.t("export.part.mods"), right.x, y + 5.0, right.w - 28.0, theme::FAINT);
+        cx.small_label(
+            cx.t("export.part.mods"),
+            right.x,
+            y + 5.0,
+            right.w - 28.0,
+            theme::FAINT,
+        );
         y += 20.0;
         for (part, key) in Parts::ALL {
-            if cx.toggle_row(Rect::new(right.x, y, right.w, 18.0), cx.t(key), self.export.parts.contains(part), true) {
+            if cx.toggle_row(
+                Rect::new(right.x, y, right.w, 18.0),
+                cx.t(key),
+                self.export.parts.contains(part),
+                true,
+            ) {
                 self.export.parts.toggle(part);
             }
             y += 20.0;
         }
         y += 8.0;
         let busy = self.export.job.is_some();
-        let label = if busy { cx.t("export.running") } else { cx.t("export.start") };
+        let label = if busy {
+            cx.t("export.running")
+        } else {
+            cx.t("export.start")
+        };
         let start = Rect::new(right.x, y, 150.0, BUTTON_H);
-        if cx.button(start, label, Btn::PRIMARY.enabled(!busy && self.contents.game_dir.is_some())) {
+        if cx.button(
+            start,
+            label,
+            Btn::PRIMARY.enabled(!busy && self.contents.game_dir.is_some()),
+        ) {
             self.start_export(info);
         }
         let dest_dir = info.home.join("exports");
-        cx.small_label(&cx.tf("export.where", &[&dest_dir.display().to_string()]), right.x, start.bottom() + 6.0, right.w, theme::FAINT);
+        cx.small_label(
+            &cx.tf("export.where", &[&dest_dir.display().to_string()]),
+            right.x,
+            start.bottom() + 6.0,
+            right.w,
+            theme::FAINT,
+        );
     }
 
     fn start_export(&mut self, info: &Instance) {

@@ -78,7 +78,10 @@ impl JarSource {
                 return;
             }
             if let Some(sha1) = sha1 {
-                let _ = tx.send(Update::Verdict(prepare::hashes::verify(melon_base::home::VERSION, &sha1)));
+                let _ = tx.send(Update::Verdict(prepare::hashes::verify(
+                    melon_base::home::VERSION,
+                    &sha1,
+                )));
             }
         });
         self.rx = Some(rx);
@@ -97,7 +100,11 @@ impl JarSource {
                     self.hash = HashStatus::Idle;
                 }
                 Update::Hashed(sha1) => {
-                    self.hash = if sha1.is_some() { HashStatus::Checking } else { HashStatus::Idle };
+                    self.hash = if sha1.is_some() {
+                        HashStatus::Checking
+                    } else {
+                        HashStatus::Idle
+                    };
                     self.sha1 = sha1;
                     self.stale_for = None;
                 }
@@ -120,7 +127,9 @@ impl JarSource {
             return false;
         }
         let marker = melon_base::home::prepared_marker(assets);
-        let stamp = std::fs::metadata(&marker).and_then(|meta| meta.modified()).ok();
+        let stamp = std::fs::metadata(&marker)
+            .and_then(|meta| meta.modified())
+            .ok();
         let key = (assets.to_path_buf(), stamp);
         if self.stale_for.as_ref() != Some(&key) {
             self.stale = prepare::is_stale_for(assets, self.sha1.as_deref());

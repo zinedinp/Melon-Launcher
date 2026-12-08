@@ -8,13 +8,17 @@ use std::process::Command;
 fn built_from_source(exe: &Path) -> bool {
     exe.ancestors().any(|dir| {
         dir.file_name().is_some_and(|name| name == "target")
-            && dir.parent().is_some_and(|checkout| checkout.join("Cargo.toml").is_file())
+            && dir
+                .parent()
+                .is_some_and(|checkout| checkout.join("Cargo.toml").is_file())
     })
 }
 
 /// The running launcher's binary, when an update may replace it.
 pub fn binary() -> Option<PathBuf> {
-    std::env::current_exe().ok().filter(|exe| !built_from_source(exe))
+    std::env::current_exe()
+        .ok()
+        .filter(|exe| !built_from_source(exe))
 }
 
 /// `exe` with `suffix` after its whole file name.
@@ -84,10 +88,14 @@ mod tests {
     fn a_cargo_build_is_not_replaced() {
         let checkout = crate::store::scratch("self-update-source");
         std::fs::write(checkout.join("Cargo.toml"), "").unwrap();
-        assert!(built_from_source(&checkout.join("target/debug/melon-launcher.exe")));
+        assert!(built_from_source(
+            &checkout.join("target/debug/melon-launcher.exe")
+        ));
         assert!(!built_from_source(&checkout.join("bin/melon-launcher.exe")));
         let elsewhere = crate::store::scratch("self-update-installed");
-        assert!(!built_from_source(&elsewhere.join("target/melon-launcher.exe")));
+        assert!(!built_from_source(
+            &elsewhere.join("target/melon-launcher.exe")
+        ));
         let _ = std::fs::remove_dir_all(checkout);
         let _ = std::fs::remove_dir_all(elsewhere);
     }
@@ -100,10 +108,17 @@ mod tests {
         std::fs::write(beside(&exe, ".new"), "new").unwrap();
         swap(&exe, &beside(&exe, ".new")).unwrap();
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
-        assert_eq!(std::fs::read_to_string(dir.join("melon-launcher.exe.old")).unwrap(), "old");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("melon-launcher.exe.old")).unwrap(),
+            "old"
+        );
         assert!(!beside(&exe, ".new").exists());
         assert!(swap(&exe, &dir.join("missing")).is_err());
-        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new", "a failed swap leaves it be");
+        assert_eq!(
+            std::fs::read_to_string(&exe).unwrap(),
+            "new",
+            "a failed swap leaves it be"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

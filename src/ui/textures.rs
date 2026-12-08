@@ -29,7 +29,11 @@ pub struct Textures {
 
 impl Textures {
     /// The texture for `key`; `load` runs once, the first time the key is asked for.
-    pub fn get(&mut self, key: &str, load: impl FnOnce() -> Option<RgbaImage>) -> Option<TextureId> {
+    pub fn get(
+        &mut self,
+        key: &str,
+        load: impl FnOnce() -> Option<RgbaImage>,
+    ) -> Option<TextureId> {
         let now = Instant::now();
         if let Some(known) = self.loaded.get_mut(key) {
             known.used = now;
@@ -38,7 +42,13 @@ impl Textures {
         if let Some(image) = load() {
             self.waiting.push((key.to_owned(), image));
         }
-        self.loaded.insert(key.to_owned(), Loaded { texture: None, used: now });
+        self.loaded.insert(
+            key.to_owned(),
+            Loaded {
+                texture: None,
+                used: now,
+            },
+        );
         None
     }
 
@@ -86,7 +96,13 @@ fn bounded(image: image::DynamicImage) -> RgbaImage {
 
 /// A picture file as an icon, its format told by its bytes.
 pub fn png_file(path: &Path) -> Option<RgbaImage> {
-    image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok().map(bounded)
+    image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()
+        .map(bounded)
 }
 
 /// A file in any format the `image` crate knows, told by its bytes, as an icon.

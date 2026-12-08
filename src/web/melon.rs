@@ -105,7 +105,11 @@ impl Mod {
 
 /// A portal path (`api/...`) as a full address.
 fn absolute(path: &str) -> String {
-    if path.starts_with("https://") { path.to_owned() } else { format!("{BASE}{}", path.trim_start_matches('/')) }
+    if path.starts_with("https://") {
+        path.to_owned()
+    } else {
+        format!("{BASE}{}", path.trim_start_matches('/'))
+    }
 }
 
 #[derive(Deserialize)]
@@ -117,8 +121,16 @@ struct Catalog {
 /// small, so it comes whole and is filtered here.
 pub fn search(text: &str, category: Option<&str>) -> Result<Vec<Mod>, String> {
     let catalog: Catalog = get_json(&absolute("api/mods"), &[])?;
-    let mut mods: Vec<Mod> = catalog.mods.into_iter().filter(|m| m.matches(text.trim(), category)).collect();
-    mods.sort_by(|a, b| b.downloads.cmp(&a.downloads).then_with(|| a.name.cmp(&b.name)));
+    let mut mods: Vec<Mod> = catalog
+        .mods
+        .into_iter()
+        .filter(|m| m.matches(text.trim(), category))
+        .collect();
+    mods.sort_by(|a, b| {
+        b.downloads
+            .cmp(&a.downloads)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     Ok(mods)
 }
 
@@ -129,12 +141,21 @@ fn trusted_comment(m: &Mod) -> String {
 
 /// Checks that `signature` signs `zip` with `key` and names exactly this mod, version and hash.
 fn check_signature(key: &str, m: &Mod, zip: &[u8]) -> Result<(), String> {
-    let text = m.signature.as_deref().ok_or("the portal sent no signature")?;
-    let key = minisign_verify::PublicKey::from_base64(key).map_err(|e| format!("portal key: {e}"))?;
-    let signature = minisign_verify::Signature::decode(text).map_err(|e| format!("signature: {e}"))?;
-    key.verify(zip, &signature, false).map_err(|e| format!("signature: {e}"))?;
+    let text = m
+        .signature
+        .as_deref()
+        .ok_or("the portal sent no signature")?;
+    let key =
+        minisign_verify::PublicKey::from_base64(key).map_err(|e| format!("portal key: {e}"))?;
+    let signature =
+        minisign_verify::Signature::decode(text).map_err(|e| format!("signature: {e}"))?;
+    key.verify(zip, &signature, false)
+        .map_err(|e| format!("signature: {e}"))?;
     if signature.trusted_comment() != trusted_comment(m) {
-        return Err(format!("the signature is for {}", signature.trusted_comment()));
+        return Err(format!(
+            "the signature is for {}",
+            signature.trusted_comment()
+        ));
     }
     Ok(())
 }
@@ -192,7 +213,9 @@ mod tests {
     use super::*;
 
     fn catalog() -> Vec<Mod> {
-        serde_json::from_str::<Catalog>(include_str!("fixtures/melon_catalog.json")).unwrap().mods
+        serde_json::from_str::<Catalog>(include_str!("fixtures/melon_catalog.json"))
+            .unwrap()
+            .mods
     }
 
     #[test]
@@ -200,10 +223,22 @@ mod tests {
         let mods = catalog();
         assert_eq!(mods.len(), 2);
         let lanterns = &mods[0];
-        assert_eq!(lanterns.icon_url().as_deref(), Some("https://elbengeist.moe/melonmc/api/mods/icons/d6bf"));
-        assert_eq!(absolute(&lanterns.download), "https://elbengeist.moe/melonmc/api/mods/lanterns/download");
-        assert_eq!(lanterns.page(), "https://elbengeist.moe/melonmc/mod.html?id=lanterns");
-        assert_eq!((lanterns.size, lanterns.kind_keys()), (472, ("browse.side.both", "browse.code.data")));
+        assert_eq!(
+            lanterns.icon_url().as_deref(),
+            Some("https://elbengeist.moe/melonmc/api/mods/icons/d6bf")
+        );
+        assert_eq!(
+            absolute(&lanterns.download),
+            "https://elbengeist.moe/melonmc/api/mods/lanterns/download"
+        );
+        assert_eq!(
+            lanterns.page(),
+            "https://elbengeist.moe/melonmc/mod.html?id=lanterns"
+        );
+        assert_eq!(
+            (lanterns.size, lanterns.kind_keys()),
+            (472, ("browse.side.both", "browse.code.data"))
+        );
         assert!(lanterns.matches("LIGHT", None) && lanterns.matches("", Some("decor")));
         assert!(!lanterns.matches("", Some("tech")) && !lanterns.matches("orchard", None));
     }
@@ -215,7 +250,14 @@ mod tests {
         let zip = b"zip bytes".to_vec();
         let mut m = catalog().remove(0);
         let sign = |comment: &str| {
-            let sig = minisign::sign(None, &pair.sk, std::io::Cursor::new(&zip), Some(comment), None).unwrap();
+            let sig = minisign::sign(
+                None,
+                &pair.sk,
+                std::io::Cursor::new(&zip),
+                Some(comment),
+                None,
+            )
+            .unwrap();
             Some(sig.into_string())
         };
         m.signature = sign(&trusted_comment(&m));
@@ -224,7 +266,11 @@ mod tests {
         assert!(check_signature(MODS_KEY, &m, &zip).is_err(), "another key");
         // A real signature, but for another mod: a swapped catalog entry must not pass.
         m.signature = sign("melon-mod orchard 1.0.0 sha256:abc");
-        assert!(check_signature(&key, &m, &zip).unwrap_err().contains("orchard"));
+        assert!(
+            check_signature(&key, &m, &zip)
+                .unwrap_err()
+                .contains("orchard")
+        );
         m.signature = None;
         assert!(check_signature(&key, &m, &zip).is_err());
     }

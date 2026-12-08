@@ -182,7 +182,11 @@ mod tests {
         }
     }
 
-    fn facts<'a>(instance: &'a Instance, latest: Option<&'a str>, installed: &'a [String]) -> Facts<'a> {
+    fn facts<'a>(
+        instance: &'a Instance,
+        latest: Option<&'a str>,
+        installed: &'a [String],
+    ) -> Facts<'a> {
         Facts {
             instance: Some(instance),
             busy: false,
@@ -204,14 +208,27 @@ mod tests {
         let old = ["0.7.5".to_string()];
         let both = ["0.7.6".to_string(), "0.7.5".to_string()];
 
-        assert_eq!(play_state(&facts(&latest, Some("0.7.6"), &none)), PlayState::Download);
-        assert_eq!(play_state(&facts(&latest, Some("0.7.6"), &old)), PlayState::Update);
-        assert_eq!(play_state(&facts(&latest, Some("0.7.6"), &both)), PlayState::Start);
+        assert_eq!(
+            play_state(&facts(&latest, Some("0.7.6"), &none)),
+            PlayState::Download
+        );
+        assert_eq!(
+            play_state(&facts(&latest, Some("0.7.6"), &old)),
+            PlayState::Update
+        );
+        assert_eq!(
+            play_state(&facts(&latest, Some("0.7.6"), &both)),
+            PlayState::Start
+        );
         assert_eq!(
             play_state(&facts(&latest, None, &none)),
             PlayState::Locked(Blocked::Offline)
         );
-        assert_eq!(play_state(&facts(&latest, None, &old)), PlayState::Start, "offline plays what is there");
+        assert_eq!(
+            play_state(&facts(&latest, None, &old)),
+            PlayState::Start,
+            "offline plays what is there"
+        );
         assert_eq!(
             client(&facts(&latest, Some("0.7.6"), &old)),
             Some(Client::Version("0.7.5".into()))
@@ -223,10 +240,18 @@ mod tests {
         let pinned = instance(Some("0.7.5"), Engine::Melon);
         let old = ["0.7.5".to_string()];
         let newer = ["0.7.6".to_string()];
-        assert_eq!(play_state(&facts(&pinned, Some("0.7.6"), &old)), PlayState::Start);
-        assert_eq!(play_state(&facts(&pinned, Some("0.7.6"), &newer)), PlayState::Download);
         assert_eq!(
-            install(&facts(&pinned, Some("0.7.6"), &newer)).version.as_deref(),
+            play_state(&facts(&pinned, Some("0.7.6"), &old)),
+            PlayState::Start
+        );
+        assert_eq!(
+            play_state(&facts(&pinned, Some("0.7.6"), &newer)),
+            PlayState::Download
+        );
+        assert_eq!(
+            install(&facts(&pinned, Some("0.7.6"), &newer))
+                .version
+                .as_deref(),
             Some("0.7.5")
         );
     }
@@ -238,7 +263,13 @@ mod tests {
         let mut f = facts(&latest, Some("0.7.6"), &both);
         f.assets_ready = false;
         assert_eq!(play_state(&f), PlayState::Download);
-        assert_eq!(install(&f), Install { assets: true, version: None });
+        assert_eq!(
+            install(&f),
+            Install {
+                assets: true,
+                version: None
+            }
+        );
     }
 
     #[test]

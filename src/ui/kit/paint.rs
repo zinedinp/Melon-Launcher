@@ -146,7 +146,13 @@ pub fn wrap_path(text: &str, max_width: f32) -> Vec<String> {
         {
             end = cut + 1;
         }
-        lines.push(chars[start..end].iter().collect::<String>().trim_end().to_owned());
+        lines.push(
+            chars[start..end]
+                .iter()
+                .collect::<String>()
+                .trim_end()
+                .to_owned(),
+        );
         start = end;
         while chars.get(start) == Some(&' ') {
             start += 1;
@@ -194,7 +200,8 @@ impl<'a> Painter<'a> {
 
     /// A whole texture over a rectangle.
     pub fn sprite(&mut self, texture: TextureId, rect: Rect) {
-        self.list.push_sprite(texture, rect.x, rect.y, rect.w, rect.h);
+        self.list
+            .push_sprite(texture, rect.x, rect.y, rect.w, rect.h);
     }
 
     pub fn text_width(&self, text: &str) -> f32 {
@@ -300,7 +307,10 @@ mod tests {
         let url = "GET https://cdn.example.org/versions/0.10.4/windows-x86_64/melon.exe";
         let cut = ellipsize_middle(url, 120.0);
         assert!(text_width(&cut) <= 120.0, "{cut}");
-        assert!(cut.starts_with("GET ") && cut.contains("...") && cut.ends_with("melon.exe"), "{cut}");
+        assert!(
+            cut.starts_with("GET ") && cut.contains("...") && cut.ends_with("melon.exe"),
+            "{cut}"
+        );
         assert_eq!(ellipsize_middle("short", 120.0), "short");
         assert_eq!(ellipsize_middle(url, 4.0), "...");
     }
@@ -311,14 +321,29 @@ mod tests {
         let width = text_width("GET https://cdn.example.org/vers");
         let lines = wrap_path(url, width);
         assert!(lines.len() >= 2, "{lines:?}");
-        assert!(lines[0].starts_with("GET https://"), "GET stays with its URL: {lines:?}");
-        assert!(lines.iter().all(|line| text_width(line) <= width), "{lines:?}");
-        assert!(lines[..lines.len() - 1].iter().all(|line| line.ends_with('/')), "{lines:?}");
+        assert!(
+            lines[0].starts_with("GET https://"),
+            "GET stays with its URL: {lines:?}"
+        );
+        assert!(
+            lines.iter().all(|line| text_width(line) <= width),
+            "{lines:?}"
+        );
+        assert!(
+            lines[..lines.len() - 1]
+                .iter()
+                .all(|line| line.ends_with('/')),
+            "{lines:?}"
+        );
         assert_eq!(lines.concat(), url);
         assert_eq!(wrap_path("short", 100.0), ["short"]);
         assert_eq!(wrap_path("", 100.0), [""]);
         let no_breaks = "a".repeat(40);
-        assert!(wrap_path(&no_breaks, text_width("aaaa")).iter().all(|l| l.len() <= 4));
+        assert!(
+            wrap_path(&no_breaks, text_width("aaaa"))
+                .iter()
+                .all(|l| l.len() <= 4)
+        );
     }
 
     #[test]

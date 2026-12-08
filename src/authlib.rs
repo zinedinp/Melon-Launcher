@@ -38,7 +38,8 @@ pub fn ensure(home: &Path, log: &dyn Fn(String)) -> Result<PathBuf, String> {
     let artifact = match latest {
         Ok(artifact) => artifact,
         Err(e) => {
-            return installed(home).ok_or_else(|| format!("authlib-injector could not be downloaded: {e}"));
+            return installed(home)
+                .ok_or_else(|| format!("authlib-injector could not be downloaded: {e}"));
         }
     };
     let safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
@@ -51,7 +52,9 @@ pub fn ensure(home: &Path, log: &dyn Fn(String)) -> Result<PathBuf, String> {
         return Ok(jar);
     }
     log(format!("Downloading authlib-injector {}", artifact.version));
-    cdn::download_verified(&artifact.download_url, &jar, &expected, &|progress| log(progress.line))?;
+    cdn::download_verified(&artifact.download_url, &jar, &expected, &|progress| {
+        log(progress.line)
+    })?;
     Ok(jar)
 }
 
@@ -103,12 +106,18 @@ mod tests {
             register_url: None,
             name_login: true,
         };
-        assert!(jvm_args(&home, &provider).is_none(), "nothing downloaded yet");
+        assert!(
+            jvm_args(&home, &provider).is_none(),
+            "nothing downloaded yet"
+        );
         std::fs::create_dir_all(dir(&home)).unwrap();
         std::fs::write(dir(&home).join("authlib-injector-1.2.5.jar"), "jar").unwrap();
         std::fs::write(metadata_path(&home, &provider), "{}").unwrap();
         let args = jvm_args(&home, &provider).unwrap();
-        assert!(args[0].starts_with("-javaagent:") && args[0].ends_with("=https://littleskin.cn/api/yggdrasil"));
+        assert!(
+            args[0].starts_with("-javaagent:")
+                && args[0].ends_with("=https://littleskin.cn/api/yggdrasil")
+        );
         assert_eq!(args[1], "-Dauthlibinjector.yggdrasil.prefetched=e30=");
         let _ = std::fs::remove_dir_all(home);
     }

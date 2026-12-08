@@ -50,10 +50,17 @@ impl<T> Default for Search<T> {
 
 impl<T: Send + 'static> Search<T> {
     fn text(&self) -> String {
-        self.field.as_ref().map(|f| f.value().trim().to_owned()).unwrap_or_default()
+        self.field
+            .as_ref()
+            .map(|f| f.value().trim().to_owned())
+            .unwrap_or_default()
     }
 
-    fn start(&mut self, more: bool, work: impl FnOnce() -> Result<(Vec<T>, bool), String> + Send + 'static) {
+    fn start(
+        &mut self,
+        more: bool,
+        work: impl FnOnce() -> Result<(Vec<T>, bool), String> + Send + 'static,
+    ) {
         self.appending = more;
         self.error = None;
         self.ran = true;
@@ -120,13 +127,15 @@ impl ContentMenu {
         self.browse.shaders.poll();
         self.poll_export(cx);
         let mut finished = Vec::new();
-        self.browse.installing.retain(|(_, title, job)| match job.poll() {
-            Some(done) => {
-                finished.push((title.clone(), done));
-                false
-            }
-            None => true,
-        });
+        self.browse
+            .installing
+            .retain(|(_, title, job)| match job.poll() {
+                Some(done) => {
+                    finished.push((title.clone(), done));
+                    false
+                }
+                None => true,
+            });
         for (title, done) in finished {
             match done {
                 Ok(_) => {
@@ -148,29 +157,60 @@ impl ContentMenu {
 
     fn mod_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
         let search = &mut self.browse.mods;
-        let field = search.field.get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
+        let field = search
+            .field
+            .get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
         let row = area.y;
         let field_w = (area.w - 320.0).max(120.0);
-        let mut go = cx.field(field, Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0)).submitted;
+        let mut go = cx
+            .field(
+                field,
+                Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0),
+            )
+            .submitted;
         let mut x = area.x + field_w + 6.0;
         let mut names = vec![cx.t("browse.all_categories").to_owned()];
-        names.extend(melon::CATEGORIES.iter().map(|(_, key)| cx.t(key).to_owned()));
+        names.extend(
+            melon::CATEGORIES
+                .iter()
+                .map(|(_, key)| cx.t(key).to_owned()),
+        );
         let current = search.choice;
         let label = names[current].clone();
-        let picked = cx.dropdown("melon-category", Rect::new(x, row, 130.0, BUTTON_H), &label, true, move || (names, Some(current)));
+        let picked = cx.dropdown(
+            "melon-category",
+            Rect::new(x, row, 130.0, BUTTON_H),
+            &label,
+            true,
+            move || (names, Some(current)),
+        );
         if let Some(choice) = picked.filter(|c| *c != search.choice) {
             search.choice = choice;
             go = true;
         }
         x += 136.0;
-        go |= cx.button(Rect::new(x, row, 70.0, BUTTON_H), cx.t("browse.search"), Btn::PRIMARY);
-        if cx.button(Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H), cx.t("browse.website"), Btn::NORMAL) {
+        go |= cx.button(
+            Rect::new(x, row, 70.0, BUTTON_H),
+            cx.t("browse.search"),
+            Btn::PRIMARY,
+        );
+        if cx.button(
+            Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H),
+            cx.t("browse.website"),
+            Btn::NORMAL,
+        ) {
             melon_base::platform::open_url(melon::SITE);
         }
         if go || (!search.ran && search.job.is_none()) {
             start_mods(search);
         }
-        cx.small_label(cx.t("browse.melon_note"), area.x, row + BUTTON_H + 5.0, area.w, theme::FAINT);
+        cx.small_label(
+            cx.t("browse.melon_note"),
+            area.x,
+            row + BUTTON_H + 5.0,
+            area.w,
+            theme::FAINT,
+        );
 
         let installed = &self.contents.mods;
         let cards: Vec<Card> = self
@@ -179,12 +219,21 @@ impl ContentMenu {
             .results
             .iter()
             .map(|m| {
-                let own = installed.iter().filter_map(|e| e.installed.as_ref()?.manifest.as_ref().ok()).find(|own| own.id() == m.id);
+                let own = installed
+                    .iter()
+                    .filter_map(|e| e.installed.as_ref()?.manifest.as_ref().ok())
+                    .find(|own| own.id() == m.id);
                 // Up to date when the installed version is this one or newer.
-                let current = own.is_some_and(|own| m.version.parse().is_ok_and(|v| own.info.version >= v));
+                let current =
+                    own.is_some_and(|own| m.version.parse().is_ok_and(|v| own.info.version >= v));
                 let mut by = cx.tf("browse.by", &[&m.author, &m.downloads.to_string()]);
                 let (side, code) = m.kind_keys();
-                by = format!("{by} - {} - {} - {}", human_size(m.size), cx.t(code), cx.t(side));
+                by = format!(
+                    "{by} - {} - {} - {}",
+                    human_size(m.size),
+                    cx.t(code),
+                    cx.t(side)
+                );
                 if !m.verified {
                     by = format!("{by} - {}", cx.t("browse.unverified"));
                 }
@@ -202,16 +251,32 @@ impl ContentMenu {
                 }
             })
             .collect();
-        let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
+        let list = Rect::new(
+            area.x,
+            row + BUTTON_H + 18.0,
+            area.w,
+            area.bottom() - row - BUTTON_H - 18.0,
+        );
         let search = &self.browse.mods;
-        let state = (search.job.is_some(), search.appending, search.more, search.error.clone(), search.ran);
+        let state = (
+            search.job.is_some(),
+            search.appending,
+            search.more,
+            search.error.clone(),
+            search.ran,
+        );
         let mut scroll = std::mem::take(&mut self.browse.mods.scroll);
         let ask = self.cards(cx, textures, list, &cards, &mut scroll, state);
         self.browse.mods.scroll = scroll;
         match ask {
             Some(Ask::Install(i)) => {
                 let m = self.browse.mods.results[i].clone();
-                let replace = self.contents.mods.iter().find(|e| e.id.as_deref() == Some(m.id.as_str())).map(|e| e.path.clone());
+                let replace = self
+                    .contents
+                    .mods
+                    .iter()
+                    .find(|e| e.id.as_deref() == Some(m.id.as_str()))
+                    .map(|e| e.path.clone());
                 if let Some(dir) = self.folder(Kind::Mods) {
                     let job = melon::install(dir, m.clone(), replace);
                     self.browse.installing.push((m.id, m.name, job));
@@ -225,10 +290,17 @@ impl ContentMenu {
 
     fn plugin_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
         let search = &mut self.browse.plugins;
-        let field = search.field.get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
+        let field = search
+            .field
+            .get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
         let row = area.y;
         let field_w = (area.w - 320.0).max(120.0);
-        let mut go = cx.field(field, Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0)).submitted;
+        let mut go = cx
+            .field(
+                field,
+                Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0),
+            )
+            .submitted;
         let mut x = area.x + field_w + 6.0;
         let all = cx.t("browse.all_categories").to_owned();
         let label = match search.choice {
@@ -236,24 +308,44 @@ impl ContentMenu {
             i => pumpkin::CATEGORIES[i - 1].to_owned(),
         };
         let current = search.choice;
-        let picked = cx.dropdown("market-category", Rect::new(x, row, 130.0, BUTTON_H), &label, true, move || {
-            let mut items = vec![all];
-            items.extend(pumpkin::CATEGORIES.iter().map(|c| (*c).to_owned()));
-            (items, Some(current))
-        });
+        let picked = cx.dropdown(
+            "market-category",
+            Rect::new(x, row, 130.0, BUTTON_H),
+            &label,
+            true,
+            move || {
+                let mut items = vec![all];
+                items.extend(pumpkin::CATEGORIES.iter().map(|c| (*c).to_owned()));
+                (items, Some(current))
+            },
+        );
         if let Some(choice) = picked.filter(|c| *c != search.choice) {
             search.choice = choice;
             go = true;
         }
         x += 136.0;
-        go |= cx.button(Rect::new(x, row, 70.0, BUTTON_H), cx.t("browse.search"), Btn::PRIMARY);
-        if cx.button(Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H), cx.t("browse.website"), Btn::NORMAL) {
+        go |= cx.button(
+            Rect::new(x, row, 70.0, BUTTON_H),
+            cx.t("browse.search"),
+            Btn::PRIMARY,
+        );
+        if cx.button(
+            Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H),
+            cx.t("browse.website"),
+            Btn::NORMAL,
+        ) {
             melon_base::platform::open_url(pumpkin::SITE);
         }
         if go || (!search.ran && search.job.is_none()) {
             start_plugins(search, false);
         }
-        cx.small_label(cx.t("browse.market_note"), area.x, row + BUTTON_H + 5.0, area.w, theme::FAINT);
+        cx.small_label(
+            cx.t("browse.market_note"),
+            area.x,
+            row + BUTTON_H + 5.0,
+            area.w,
+            theme::FAINT,
+        );
 
         let plugins = &self.contents.plugins;
         let cards: Vec<Card> = self
@@ -271,14 +363,28 @@ impl ContentMenu {
                 icon: p.preview_url.clone().map_or(Icon::None, Icon::Url),
                 page: None,
                 installed: plugins.iter().any(|e| {
-                    e.file == p.file_name() || e.source.as_ref().is_some_and(|r| r.site == Site::Pumpkin && r.project == p.public_id)
+                    e.file == p.file_name()
+                        || e.source
+                            .as_ref()
+                            .is_some_and(|r| r.site == Site::Pumpkin && r.project == p.public_id)
                 }),
                 update: false,
             })
             .collect();
-        let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
+        let list = Rect::new(
+            area.x,
+            row + BUTTON_H + 18.0,
+            area.w,
+            area.bottom() - row - BUTTON_H - 18.0,
+        );
         let search = &self.browse.plugins;
-        let state = (search.job.is_some(), search.appending, search.more, search.error.clone(), search.ran);
+        let state = (
+            search.job.is_some(),
+            search.appending,
+            search.more,
+            search.error.clone(),
+            search.ran,
+        );
         let mut scroll = std::mem::take(&mut self.browse.plugins.scroll);
         let ask = self.cards(cx, textures, list, &cards, &mut scroll, state);
         self.browse.plugins.scroll = scroll;
@@ -287,7 +393,9 @@ impl ContentMenu {
                 let plugin = self.browse.plugins.results[i].clone();
                 if let Some(dir) = self.folder(Kind::Plugins) {
                     let job = pumpkin::install(dir, plugin.clone());
-                    self.browse.installing.push((plugin.public_id, plugin.name, job));
+                    self.browse
+                        .installing
+                        .push((plugin.public_id, plugin.name, job));
                 }
             }
             Some(Ask::More) => start_plugins(&mut self.browse.plugins, true),
@@ -299,15 +407,31 @@ impl ContentMenu {
     fn shader_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
         let game = melon_base::home::VERSION;
         let search = &mut self.browse.shaders;
-        let field = search.field.get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
+        let field = search
+            .field
+            .get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
         let row = area.y;
         let field_w = (area.w - 420.0).max(120.0);
-        let mut go = cx.field(field, Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0)).submitted;
+        let mut go = cx
+            .field(
+                field,
+                Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0),
+            )
+            .submitted;
         let mut x = area.x + field_w + 6.0;
-        let sorts: Vec<String> = modrinth::SORTS.iter().map(|(_, key)| cx.t(key).to_owned()).collect();
+        let sorts: Vec<String> = modrinth::SORTS
+            .iter()
+            .map(|(_, key)| cx.t(key).to_owned())
+            .collect();
         let current = search.choice;
         let label = sorts[current].clone();
-        let picked = cx.dropdown("modrinth-sort", Rect::new(x, row, 120.0, BUTTON_H), &label, true, move || (sorts, Some(current)));
+        let picked = cx.dropdown(
+            "modrinth-sort",
+            Rect::new(x, row, 120.0, BUTTON_H),
+            &label,
+            true,
+            move || (sorts, Some(current)),
+        );
         if let Some(choice) = picked.filter(|c| *c != search.choice) {
             search.choice = choice;
             go = true;
@@ -320,14 +444,28 @@ impl ContentMenu {
             go = true;
         }
         x += 106.0;
-        go |= cx.button(Rect::new(x, row, 70.0, BUTTON_H), cx.t("browse.search"), Btn::PRIMARY);
-        if cx.button(Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H), cx.t("browse.website"), Btn::NORMAL) {
+        go |= cx.button(
+            Rect::new(x, row, 70.0, BUTTON_H),
+            cx.t("browse.search"),
+            Btn::PRIMARY,
+        );
+        if cx.button(
+            Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H),
+            cx.t("browse.website"),
+            Btn::NORMAL,
+        ) {
             melon_base::platform::open_url(modrinth::SITE);
         }
         if go || (!search.ran && search.job.is_none()) {
             start_shaders(search, false);
         }
-        cx.small_label(cx.t("browse.modrinth_note"), area.x, row + BUTTON_H + 5.0, area.w, theme::FAINT);
+        cx.small_label(
+            cx.t("browse.modrinth_note"),
+            area.x,
+            row + BUTTON_H + 5.0,
+            area.w,
+            theme::FAINT,
+        );
 
         let shaders = &self.contents.shaders;
         let cards: Vec<Card> = self
@@ -344,15 +482,28 @@ impl ContentMenu {
                 by: cx.tf("browse.by", &[&hit.author, &hit.downloads.to_string()]),
                 icon: hit.icon_url.clone().map_or(Icon::None, Icon::Url),
                 page: Some(hit.page()),
-                installed: shaders
-                    .iter()
-                    .any(|e| e.source.as_ref().is_some_and(|r| r.site == Site::Modrinth && r.project == hit.project_id)),
+                installed: shaders.iter().any(|e| {
+                    e.source
+                        .as_ref()
+                        .is_some_and(|r| r.site == Site::Modrinth && r.project == hit.project_id)
+                }),
                 update: false,
             })
             .collect();
-        let list = Rect::new(area.x, row + BUTTON_H + 18.0, area.w, area.bottom() - row - BUTTON_H - 18.0);
+        let list = Rect::new(
+            area.x,
+            row + BUTTON_H + 18.0,
+            area.w,
+            area.bottom() - row - BUTTON_H - 18.0,
+        );
         let search = &self.browse.shaders;
-        let state = (search.job.is_some(), search.appending, search.more, search.error.clone(), search.ran);
+        let state = (
+            search.job.is_some(),
+            search.appending,
+            search.more,
+            search.error.clone(),
+            search.ran,
+        );
         let mut scroll = std::mem::take(&mut self.browse.shaders.scroll);
         let ask = self.cards(cx, textures, list, &cards, &mut scroll, state);
         self.browse.shaders.scroll = scroll;
@@ -361,7 +512,9 @@ impl ContentMenu {
                 let hit = self.browse.shaders.results[i].clone();
                 if let Some(dir) = self.folder(Kind::Shaders) {
                     let job = modrinth::install(dir, hit.clone(), game.to_owned());
-                    self.browse.installing.push((hit.project_id, hit.title, job));
+                    self.browse
+                        .installing
+                        .push((hit.project_id, hit.title, job));
                 }
             }
             Some(Ask::More) => start_shaders(&mut self.browse.shaders, true),
@@ -395,7 +548,11 @@ impl ContentMenu {
         let (searching, appending, more, error, ran) = state;
         cx.frame(list, theme::FIELD, theme::EDGE);
         let inner = Rect::new(list.x + 1.0, list.y + 1.0, list.w - 2.0, list.h - 2.0);
-        let message = match (&error, searching && !appending, cards.is_empty() && ran && !searching) {
+        let message = match (
+            &error,
+            searching && !appending,
+            cards.is_empty() && ran && !searching,
+        ) {
             (Some(error), _, _) => Some((cx.tf("browse.failed", &[error]), theme::DANGER)),
             (None, true, _) => Some((cx.t("browse.loading").to_owned(), theme::DIM)),
             (None, false, true) => Some((cx.t("browse.nothing").to_owned(), theme::DIM)),
@@ -419,19 +576,33 @@ impl ContentMenu {
             if cx.hot(row) {
                 cx.fill(row, theme::alpha(theme::HOVER, 0.5));
             }
-            cx.fill(Rect::new(row.x + 6.0, row.bottom() - 1.0, row.w - 12.0, 1.0), theme::alpha(theme::EDGE, 0.6));
+            cx.fill(
+                Rect::new(row.x + 6.0, row.bottom() - 1.0, row.w - 12.0, 1.0),
+                theme::alpha(theme::EDGE, 0.6),
+            );
             let icon = Rect::new(row.x + 6.0, row.y + (ROW_H - ICON) / 2.0, ICON, ICON);
             draw_icon(cx, textures, &mut self.icons, &card.icon, &card.title, icon);
             let mid = row.y + (ROW_H - BUTTON_H) / 2.0;
             let install = Rect::new(row.right() - 84.0, mid, 78.0, BUTTON_H);
-            let running = self.browse.installing.iter().find(|(project, _, _)| *project == card.project);
+            let running = self
+                .browse
+                .installing
+                .iter()
+                .find(|(project, _, _)| *project == card.project);
             let label = match running {
-                Some((_, _, job)) => job.fraction().map_or_else(|| cx.t("browse.downloading").to_owned(), |f| format!("{:.0} %", f * 100.0)),
+                Some((_, _, job)) => job.fraction().map_or_else(
+                    || cx.t("browse.downloading").to_owned(),
+                    |f| format!("{:.0} %", f * 100.0),
+                ),
                 None if card.installed => cx.t("browse.installed_tag").to_owned(),
                 None if card.update => cx.t("browse.update").to_owned(),
                 None => cx.t("browse.install").to_owned(),
             };
-            let btn = if card.installed || running.is_some() { Btn::NORMAL.enabled(false) } else { Btn::PRIMARY };
+            let btn = if card.installed || running.is_some() {
+                Btn::NORMAL.enabled(false)
+            } else {
+                Btn::PRIMARY
+            };
             if cx.button(install, &label, btn) {
                 ask = Some(Ask::Install(i));
             }
@@ -445,14 +616,25 @@ impl ContentMenu {
             }
             let text_x = icon.right() + 8.0;
             let text_w = text_right - text_x;
-            title_line(cx, (&card.title, &card.version, &card.api), text_x, row.y + 6.0, text_w, theme::TEXT);
+            title_line(
+                cx,
+                (&card.title, &card.version, &card.api),
+                text_x,
+                row.y + 6.0,
+                text_w,
+                theme::TEXT,
+            );
             cx.small_label(&card.line, text_x, row.y + 19.0, text_w, theme::DIM);
             cx.small_label(&card.by, text_x, row.y + 29.0, text_w, theme::FAINT);
         }
         if footer > 0.0 {
             let y = top + cards.len() as f32 * ROW_H + 5.0;
             let rect = Rect::new(inner.x + (inner.w - 140.0) / 2.0, y, 140.0, BUTTON_H);
-            let label = if appending { cx.t("browse.loading") } else { cx.t("browse.more") };
+            let label = if appending {
+                cx.t("browse.loading")
+            } else {
+                cx.t("browse.more")
+            };
             if cx.button(rect, label, Btn::NORMAL.enabled(!searching)) {
                 ask = Some(Ask::More);
             }
@@ -471,7 +653,11 @@ fn start_mods(search: &mut Search<melon::Mod>) {
 fn start_plugins(search: &mut Search<pumpkin::Plugin>, more: bool) {
     let text = search.text();
     let category = search.choice.checked_sub(1).map(|i| pumpkin::CATEGORIES[i]);
-    let page = if more { search.results.len() / pumpkin::PAGE + 1 } else { 1 };
+    let page = if more {
+        search.results.len() / pumpkin::PAGE + 1
+    } else {
+        1
+    };
     search.start(more, move || {
         let plugins = pumpkin::search(&text, category, page)?;
         let more = plugins.len() == pumpkin::PAGE;

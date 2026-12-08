@@ -38,7 +38,10 @@ pub fn read(bytes: &[u8]) -> Option<Info> {
     if bytes.get(..4)? != b"\0asm" {
         return None;
     }
-    let mut info = Info { api: api_version(bytes), market: None };
+    let mut info = Info {
+        api: api_version(bytes),
+        market: None,
+    };
     let mut at = 8;
     while at < bytes.len() {
         let id = bytes[at];
@@ -65,10 +68,17 @@ pub fn read(bytes: &[u8]) -> Option<Info> {
 
 /// The version after the metadata interface's name: digits and dots only.
 fn api_version(bytes: &[u8]) -> Option<String> {
-    let at = bytes.windows(METADATA_INTERFACE.len()).position(|w| w == METADATA_INTERFACE)?;
+    let at = bytes
+        .windows(METADATA_INTERFACE.len())
+        .position(|w| w == METADATA_INTERFACE)?;
     let rest = &bytes[at + METADATA_INTERFACE.len()..];
-    let len = rest.iter().take_while(|b| b.is_ascii_digit() || **b == b'.').count();
-    let version = std::str::from_utf8(&rest[..len]).ok()?.trim_end_matches('.');
+    let len = rest
+        .iter()
+        .take_while(|b| b.is_ascii_digit() || **b == b'.')
+        .count();
+    let version = std::str::from_utf8(&rest[..len])
+        .ok()?
+        .trim_end_matches('.');
     (!version.is_empty()).then(|| version.to_owned())
 }
 
@@ -132,10 +142,17 @@ pub mod tests {
         let bytes = component(MARKET_SECTION, &padded, b"");
         let info = read(&bytes).unwrap();
         let market = info.market.unwrap();
-        assert_eq!((market.plugin_name.as_str(), market.version.as_str()), ("VEssentials", "1.2.7"));
+        assert_eq!(
+            (market.plugin_name.as_str(), market.version.as_str()),
+            ("VEssentials", "1.2.7")
+        );
         assert!(!market.is_paid);
         assert_eq!(info.api, None);
-        let named = component("component-name", b"pumpkin:plugin/metadata@0.1.0-shim-component", b"");
+        let named = component(
+            "component-name",
+            b"pumpkin:plugin/metadata@0.1.0-shim-component",
+            b"",
+        );
         assert_eq!(read(&named).unwrap().api.as_deref(), Some("0.1.0"));
         assert_eq!(read(b"not wasm"), None);
     }

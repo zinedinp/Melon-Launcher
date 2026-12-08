@@ -37,11 +37,16 @@ pub fn launcher_prepares() -> bool {
 /// When the mods do not fit together; a mod that fails alone is only logged.
 pub fn prepare(game_dir: &Path, log: &dyn Fn(String)) -> Result<(), String> {
     let opts = pumpkin_mod::PrepareOpts::for_game_dir(game_dir);
-    let report = pumpkin_mod::prepare(&opts, |event| log(format!("{}: {}", event.id, event.message)))
-        .map_err(|e| e.to_string())?;
+    let report = pumpkin_mod::prepare(&opts, |event| {
+        log(format!("{}: {}", event.id, event.message))
+    })
+    .map_err(|e| e.to_string())?;
     for step in &report.steps {
         let cache = if step.cached { " (cache)" } else { "" };
-        log(format!("{} {}: {} ms{cache}", step.id, step.step, step.millis));
+        log(format!(
+            "{} {}: {} ms{cache}",
+            step.id, step.step, step.millis
+        ));
     }
     Ok(())
 }
@@ -84,7 +89,9 @@ pub fn texts(zip: &Path, code: &str) -> HashMap<String, String> {
         return texts;
     };
     let wanted = |name: &str, lang: &str| {
-        name.starts_with("assets/") && name.split('/').rev().nth(1) == Some("lang") && name.ends_with(&format!("/{lang}.json"))
+        name.starts_with("assets/")
+            && name.split('/').rev().nth(1) == Some("lang")
+            && name.ends_with(&format!("/{lang}.json"))
     };
     for lang in ["en_us", code] {
         let names: Vec<String> = archive
@@ -171,7 +178,10 @@ pub(crate) mod tests {
     fn a_zip_is_listed_with_its_description() {
         let dir = crate::store::scratch("mods");
         std::fs::create_dir_all(dir.join("mods")).unwrap();
-        zip_with(&dir.join("mods/hello.zip"), &manifest("hello", "side = \"client\""));
+        zip_with(
+            &dir.join("mods/hello.zip"),
+            &manifest("hello", "side = \"client\""),
+        );
         std::fs::write(dir.join("mods/broken.zip"), b"not a zip").unwrap();
         std::fs::write(dir.join("mods/notes.txt"), b"").unwrap();
 
@@ -210,11 +220,21 @@ pub(crate) mod tests {
         let file = std::fs::File::create(&path).unwrap();
         let mut zip = zip::ZipWriter::new(file);
         for (name, text) in [
-            ("assets/hello/lang/en_us.json", r#"{"config.hello.a": "A", "config.hello.b": "B"}"#),
-            ("assets/hello/lang/de_de.json", r#"{"config.hello.a": "Ah"}"#),
-            ("assets/hello/textures/en_us.json", r#"{"config.hello.b": "no lang folder"}"#),
+            (
+                "assets/hello/lang/en_us.json",
+                r#"{"config.hello.a": "A", "config.hello.b": "B"}"#,
+            ),
+            (
+                "assets/hello/lang/de_de.json",
+                r#"{"config.hello.a": "Ah"}"#,
+            ),
+            (
+                "assets/hello/textures/en_us.json",
+                r#"{"config.hello.b": "no lang folder"}"#,
+            ),
         ] {
-            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             zip.write_all(text.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
