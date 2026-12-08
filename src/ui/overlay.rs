@@ -3,6 +3,7 @@
 
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, GAP, LINE, Rect, SMALL};
+use melon_base::diagnose::{self, Diagnosis, Environment};
 use std::path::PathBuf;
 
 const PANEL_W: f32 = 340.0;
@@ -35,6 +36,8 @@ pub struct Progress {
     /// Bytes done and in all, while a download reports them.
     bytes: Option<(u64, u64)>,
     error: Option<String>,
+    /// What the error means and what to try, when it is a known one.
+    diagnosis: Option<Diagnosis>,
 }
 
 impl Progress {
@@ -46,6 +49,7 @@ impl Progress {
             lines: Vec::new(),
             bytes: None,
             error: None,
+            diagnosis: None,
         }
     }
 
@@ -61,6 +65,7 @@ impl Progress {
     }
 
     pub fn fail(&mut self, error: String) {
+        self.diagnosis = diagnose::diagnose_text(&error, Environment::current());
         self.error = Some(error);
     }
 
@@ -80,11 +85,17 @@ impl Progress {
             .iter()
             .flat_map(|line| cx.ui.wrap_path(line, w / SMALL))
             .collect();
-        let error_lines = self
-            .error
-            .as_deref()
-            .map(|e| cx.ui.wrap(e, w / SMALL))
+        // The advice first: when the room runs out, the raw error is cut before it.
+        let advice = self
+            .diagnosis
+            .as_ref()
+            .map(|d| d.text(cx.tr.language()).lines())
             .unwrap_or_default();
+        let error_lines: Vec<String> = advice
+            .iter()
+            .chain(&self.error)
+            .flat_map(|e| cx.ui.wrap(e, w / SMALL))
+            .collect();
         let error_step = LINE * SMALL;
         let foot = |error_rows: usize| match self.error {
             Some(_) => LINE + 2.0 + error_rows as f32 * error_step + GAP + BUTTON_H,
@@ -141,7 +152,7 @@ impl Progress {
         let copy = Rect::new(close.x - GAP - 90.0, buttons_y, 90.0, BUTTON_H);
         if cx.button(copy, cx.t("common.copy"), Btn::NORMAL) {
             let mut text = format!("{}\n{}\n{error}\n", self.title, self.failed);
-            for line in &self.lines {
+            for line in advice.iter().chain(&self.lines) {
                 text.push_str(line);
                 text.push('\n');
             }
@@ -157,8 +168,8 @@ impl Progress {
 pub struct CrashReport {
     /// The exit code, or what stands for none (a signal).
     pub code: String,
-    /// Text key explaining the code, when it is a known load failure.
-    pub hint: Option<&'static str>,
+    /// What went wrong and what to try, when its output or exit says.
+    pub diagnosis: Option<Diagnosis>,
     /// The last lines it wrote.
     pub lines: Vec<String>,
     pub log: PathBuf,
@@ -174,24 +185,42 @@ pub enum Choice {
 impl CrashReport {
     pub fn frame(&self, cx: &mut Cx) -> Choice {
         let width = PANEL_W.min(cx.width() - 16.0) - PAD * 2.0;
-        let hint = self.hint.map(|key| cx.t(key).to_owned());
-        let lines: Vec<String> = hint
+        let language = cx.tr.language();
+        let painter = &*cx.ui;
+        let advice: Vec<String> = self
+            .diagnosis
             .iter()
-            .chain(&self.lines)
-            .flat_map(|line| cx.ui.wrap(line, width / super::kit::SMALL))
+            .flat_map(|d| d.text(language).lines())
+            .flat_map(|line| painter.wrap(&line, width / SMALL))
             .collect();
-        let lines = &lines[lines.len().saturating_sub(TAIL_LINES + 4)..];
-        let step = LINE * super::kit::SMALL + 1.0;
-        let rect = panel(
-            cx,
-            PAD * 2.0 + LINE + GAP + lines.len() as f32 * step + GAP + BUTTON_H,
-        );
+        let tail: Vec<String> = self
+            .lines
+            .iter()
+            .flat_map(|line| painter.wrap(line, width / SMALL))
+            .collect();
+        let step = LINE * SMALL + 1.0;
+        // The advice before the output; the window's height cuts the output's oldest lines
+        // first, down to two, then the advice's last.
+        let fixed = PAD * 2.0 + LINE + GAP + GAP + BUTTON_H;
+        let fit = (((cx.height() - 16.0).max(80.0) - fixed) / step).max(3.0) as usize;
+        let tail_rows = (TAIL_LINES + 4)
+            .saturating_sub(advice.len())
+            .max(2)
+            .min(tail.len())
+            .min(fit.saturating_sub(advice.len()).max(2));
+        let advice = &advice[..advice.len().min(fit.saturating_sub(tail_rows))];
+        let tail = &tail[tail.len() - tail_rows..];
+        let rect = panel(cx, fixed + (advice.len() + tail.len()) as f32 * step);
         let x = rect.x + PAD;
         let title = cx.tf("crash.title", &[&self.code]);
         cx.label(&title, x, rect.y + PAD, width, theme::DANGER);
         let top = rect.y + PAD + LINE + GAP;
-        for (i, line) in lines.iter().enumerate() {
-            let color = if i + 1 == lines.len() {
+        for (i, line) in advice.iter().enumerate() {
+            cx.small(line, x, top + i as f32 * step, theme::TEXT);
+        }
+        let top = top + advice.len() as f32 * step;
+        for (i, line) in tail.iter().enumerate() {
+            let color = if advice.is_empty() && i + 1 == tail.len() {
                 theme::TEXT
             } else {
                 theme::DIM

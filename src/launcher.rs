@@ -17,6 +17,7 @@ use crate::ui::login::LoginFlow;
 use crate::ui::overlay::{self, Choice, CrashReport, ModProblems, ProblemsChoice, Progress};
 use crate::ui::shell::{Action, PlayRequest, Shell, Status};
 use melon_base::auth;
+use melon_base::diagnose::{self, Environment};
 use melon_base::gfx::quad::DrawList;
 use melon_base::gfx::{Renderer2d, ascii8};
 use melon_base::home;
@@ -345,6 +346,8 @@ struct RunningGame {
     pumps: Vec<JoinHandle<()>>,
     /// The launcher ended it: its exit code is no crash.
     stopped: bool,
+    /// The machine it ran on, for the diagnosis when it fails.
+    env: Environment,
 }
 
 /// How a game ended.
@@ -453,7 +456,7 @@ fn hardware_vulkan(backend: &str, type_suffix: &str) -> bool {
 
 /// What the game log starts with: versions, system and hardware, so a shared log answers the
 /// usual questions. Nothing about the user or the session.
-fn system_lines(instance: &Instance, gpu: Option<&Gpu>) -> Vec<String> {
+fn system_lines(instance: &Instance, gpu: Option<&Gpu>, env: &Environment) -> Vec<String> {
     use melon_base::sysinfo;
     let mut lines = vec![
         format!(
@@ -488,6 +491,11 @@ fn system_lines(instance: &Instance, gpu: Option<&Gpu>) -> Vec<String> {
         ));
     }
     lines.push(format!("Runtimes: {}", sysinfo::runtimes()));
+    lines.push(format!("Environment: {}", env.summary()));
+    // A software renderer works, but slowly: said before anything fails.
+    if let Some(warning) = diagnose::check(env) {
+        lines.extend(warning.to_string().lines().map(str::to_owned));
+    }
     let engine = if instance.is_java() {
         "Java Edition"
     } else {
@@ -570,7 +578,11 @@ fn spawn_game(
         "latest.log"
     });
     let file = Arc::new(Mutex::new(std::fs::File::create(&log).map_err(io)?));
-    for line in system_lines(&instance, gpu) {
+    let env = match gpu {
+        Some(gpu) => Environment::current().clone().with_device(&gpu.info),
+        None => Environment::current().clone(),
+    };
+    for line in system_lines(&instance, gpu, &env) {
         log_line(&file, &line);
     }
     // Only the program: the arguments of a Java start hold the access token.
@@ -619,6 +631,7 @@ fn spawn_game(
         tail,
         pumps,
         stopped: false,
+        env,
     })
 }
 
@@ -661,17 +674,15 @@ fn pump(
     })
 }
 
-/// The popup for a game that ended with `status`.
-/// A Windows exit code that means the game could not even load: its status name and the text
-/// key explaining it.
-fn load_failure(code: i32) -> Option<(&'static str, &'static str)> {
+/// A Windows exit code that means the game could not even load: its status name.
+fn load_failure(code: i32) -> Option<&'static str> {
     if !cfg!(windows) {
         return None;
     }
     match code as u32 {
-        0xC000_0135 => Some(("STATUS_DLL_NOT_FOUND", "crash.hint.dll_missing")),
-        0xC000_0139 => Some(("STATUS_ENTRYPOINT_NOT_FOUND", "crash.hint.entry_point")),
-        0xC000_007B => Some(("STATUS_INVALID_IMAGE_FORMAT", "crash.hint.bad_image")),
+        0xC000_0135 => Some("STATUS_DLL_NOT_FOUND"),
+        0xC000_0139 => Some("STATUS_ENTRYPOINT_NOT_FOUND"),
+        0xC000_007B => Some("STATUS_INVALID_IMAGE_FORMAT"),
         _ => None,
     }
 }
@@ -692,7 +703,7 @@ fn log_exit(game: &RunningGame, status: Option<std::process::ExitStatus>) {
             let name = status
                 .code()
                 .and_then(load_failure)
-                .map(|(name, _)| format!(" ({name})"));
+                .map(|name| format!(" ({name})"));
             format!(
                 "game exited with code {}{}",
                 exit_code(status),
@@ -709,15 +720,30 @@ fn log_exit(game: &RunningGame, status: Option<std::process::ExitStatus>) {
     log_line(&game.file, &format!("{line}{stopped}"));
 }
 
+/// The popup for a game that ended with `status`; its diagnosis goes into the game log too.
 fn report(game: &RunningGame, status: std::process::ExitStatus) -> CrashReport {
     let lines = game
         .tail
         .lock()
         .map(|t| t.iter().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    #[cfg(not(unix))]
+    let signal = None;
+    let exit = diagnose::Exit {
+        code: status.code(),
+        signal,
+    };
+    let diagnosis = diagnose::diagnose_output(&lines, exit, &game.env);
+    if let Some(diagnosis) = &diagnosis {
+        for line in diagnosis.to_string().lines() {
+            log_line(&game.file, line);
+        }
+    }
     CrashReport {
         code: exit_code(status),
-        hint: status.code().and_then(load_failure).map(|(_, key)| key),
+        diagnosis,
         // The font has no tab: stack traces indent with them.
         lines: lines[lines.len().saturating_sub(overlay::TAIL_LINES)..]
             .iter()
@@ -891,7 +917,12 @@ impl App {
             Err(error) => {
                 eprintln!("The game could not be started: {error}");
                 if let Some(state) = &mut self.state {
-                    state.shell.notify(error);
+                    // The diagnosis' title before the raw error, e.g. "Java is missing: ...".
+                    let notice = match diagnose::diagnose_text(&error, Environment::current()) {
+                        Some(d) => format!("{}: {error}", d.text(state.strings.language()).title),
+                        None => error,
+                    };
+                    state.shell.notify(notice);
                 }
             }
         }
@@ -1198,7 +1229,7 @@ mod tests {
         let status = std::process::ExitStatus::from_raw(0xC000_0139);
         assert_eq!(exit_code(status), "0xC0000139");
         assert_eq!(
-            status.code().and_then(load_failure).map(|(name, _)| name),
+            status.code().and_then(load_failure),
             Some("STATUS_ENTRYPOINT_NOT_FOUND")
         );
         assert_eq!(exit_code(std::process::ExitStatus::from_raw(1)), "1");
