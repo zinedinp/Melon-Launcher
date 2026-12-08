@@ -99,7 +99,10 @@ mod tests {
     #[test]
     fn arguments_fill_in_order() {
         let strings = Strings::new(Language::EnUs);
-        assert_eq!(strings.format("time.hours_minutes", &["5", "12"]), "5 h 12 min");
+        assert_eq!(
+            strings.format("time.hours_minutes", &["5", "12"]),
+            "5 h 12 min"
+        );
         assert_eq!(strings.get("no.such.key"), "no.such.key");
     }
 }

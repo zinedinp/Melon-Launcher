@@ -3,6 +3,8 @@
 
 use super::content::ContentMenu;
 use super::heads::Heads;
+use super::kit::Rect;
+use super::kit::TextField;
 use super::kit::icons;
 use super::kit::theme;
 use super::kit::{self, BUTTON_H, Btn, Cx, GAP, Scroll};
@@ -22,8 +24,6 @@ use crate::store::instances::{self, Engine, Instance};
 use crate::store::settings::Settings;
 use crate::store::{java, shared};
 use melon_base::auth::accounts::{Account, Accounts};
-use super::kit::Rect;
-use super::kit::TextField;
 use melon_base::prepare::Found;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -205,7 +205,9 @@ impl InfoLine {
 /// Updates the launcher in place; a build from source opens the releases page instead.
 pub(super) fn update_launcher(out: &mut Vec<Action>) {
     match catalog::launcher_update() {
-        Some(version) if self_update::binary().is_some() => out.push(Action::UpdateLauncher(version)),
+        Some(version) if self_update::binary().is_some() => {
+            out.push(Action::UpdateLauncher(version))
+        }
         _ => melon_base::platform::open_url(RELEASES_URL),
     }
 }
@@ -219,7 +221,10 @@ fn launcher_line(cx: &Cx) -> InfoLine {
         } else {
             cx.t("info.launcher_source_tip").to_owned()
         };
-        let line = InfoLine::new(cx.tf("info.launcher_update_now", &[&version]), theme::ACCENT);
+        let line = InfoLine::new(
+            cx.tf("info.launcher_update_now", &[&version]),
+            theme::ACCENT,
+        );
         return line.link(Link::UpdateLauncher).tip(tip);
     }
     let key = match catalog::latest_launcher() {
@@ -276,7 +281,11 @@ impl Shell {
             .settings
             .instance
             .as_deref()
-            .and_then(|id| self.instances.iter().find(|i| i.id == id || i.name.eq_ignore_ascii_case(id)))
+            .and_then(|id| {
+                self.instances
+                    .iter()
+                    .find(|i| i.id == id || i.name.eq_ignore_ascii_case(id))
+            })
             .or(self.instances.first())
             .map(|i| i.id.clone());
         if selected != self.settings.instance {
@@ -289,9 +298,12 @@ impl Shell {
 
     /// Points the content column at the selected instance and reads its folders again.
     pub(super) fn refresh_content(&mut self) {
-        let target = self
-            .selected()
-            .map(|i| (i.path.clone(), crate::store::shared::options_file(&self.home, i)));
+        let target = self.selected().map(|i| {
+            (
+                i.path.clone(),
+                crate::store::shared::options_file(&self.home, i),
+            )
+        });
         self.content.set_instance(target);
     }
 
@@ -319,10 +331,14 @@ impl Shell {
         self.disk = Disk {
             installed: cdn::installed_versions(&self.home),
             local_binary: self.settings.local_binary(&self.home).is_some(),
-            assets_ready: melon_base::home::is_prepared_at(&self.settings.melon_play_assets(&self.home)),
+            assets_ready: melon_base::home::is_prepared_at(
+                &self.settings.melon_play_assets(&self.home),
+            ),
             java_jar: java.is_some_and(|i| java_play::locate(&self.home, i).is_some()),
             java_runtime: java.is_some_and(|i| java::resolve(&self.settings, i).is_some()),
-            last_server: selected.as_ref().and_then(|i| instances::last_server(&i.path)),
+            last_server: selected
+                .as_ref()
+                .and_then(|i| instances::last_server(&i.path)),
             shared: shared::list(&self.home),
             states: HashMap::new(),
         };
@@ -445,7 +461,12 @@ impl Shell {
     }
 
     /// The text and colour of an account's status line, naming its sign-in service.
-    pub fn account_status(&self, cx: &Cx, account: &Account, status: &Status) -> (String, theme::Color) {
+    pub fn account_status(
+        &self,
+        cx: &Cx,
+        account: &Account,
+        status: &Status,
+    ) -> (String, theme::Color) {
         if self.accounts.meta(account).locked {
             return (cx.t("account.locked").to_owned(), theme::DANGER);
         }
@@ -486,7 +507,13 @@ impl Shell {
     }
 
     /// The Play button, or a tile's double click, was pressed in `state`.
-    pub fn press_play(&mut self, state: &PlayState, join: Option<String>, status: &Status, out: &mut Vec<Action>) {
+    pub fn press_play(
+        &mut self,
+        state: &PlayState,
+        join: Option<String>,
+        status: &Status,
+        out: &mut Vec<Action>,
+    ) {
         let Some(instance) = self.selected() else {
             return;
         };
@@ -563,12 +590,18 @@ impl Shell {
         let grid_w = (cx.width() - PANEL_W - 3.0 * PAD).max(190.0).floor();
         let grid = Rect::new(PAD, body_y, grid_w, body_h);
         let panel_x = grid.right() + PAD;
-        let panel = Rect::new(panel_x, body_y, (cx.width() - panel_x - PAD).max(40.0), body_h);
+        let panel = Rect::new(
+            panel_x,
+            body_y,
+            (cx.width() - panel_x - PAD).max(40.0),
+            body_h,
+        );
         self.instance_grid(cx, grid, status, &mut out);
         self.instance_panel(cx, panel, status, &mut out);
 
         if self.page != Page::Main {
-            cx.active = free && page_was_open && self.prompt.is_none() && self.provider_dialog.is_none();
+            cx.active =
+                free && page_was_open && self.prompt.is_none() && self.provider_dialog.is_none();
             cx.shade();
             let sheet = Rect::new(
                 24.0,
@@ -603,12 +636,16 @@ impl Shell {
         match pick {
             Pick::InstanceIcon(id) => self.set_instance_icon(&id, path),
             Pick::InstanceJava(id) => {
-                let set = instances::set_java_path(&self.home, &id, Some(path.display().to_string()));
+                let set =
+                    instances::set_java_path(&self.home, &id, Some(path.display().to_string()));
                 self.report(set);
                 self.reload();
             }
             Pick::DefaultJava => self.set_default_java(path),
-            Pick::AssetsJar => self.settings_menu.jar.set(Some(melon_base::prepare::from_jar(path.to_path_buf()))),
+            Pick::AssetsJar => self
+                .settings_menu
+                .jar
+                .set(Some(melon_base::prepare::from_jar(path.to_path_buf()))),
             Pick::AssetsFolder => self.set_assets_folder(path),
         }
     }
@@ -624,7 +661,11 @@ impl Shell {
     }
 
     /// Opens the sign-in for another service; with `again`, for an account whose session ran out.
-    pub fn open_provider_dialog(&mut self, cx: &Cx, again: Option<&melon_base::auth::accounts::AltAccount>) {
+    pub fn open_provider_dialog(
+        &mut self,
+        cx: &Cx,
+        again: Option<&melon_base::auth::accounts::AltAccount>,
+    ) {
         let dialog = match again {
             Some(account) => ProviderDialog::again(cx, self.home.clone(), account),
             None => ProviderDialog::new(cx, self.home.clone()),
@@ -653,8 +694,14 @@ impl Shell {
     /// A menu's frame: title bar with a close button. Returns the area under the title.
     pub fn sheet(&mut self, cx: &mut Cx, sheet: Rect, title: &str) -> Rect {
         cx.frame(sheet, theme::PANEL, theme::FAINT);
-        cx.fill(Rect::new(sheet.x + 1.0, sheet.y + 1.0, sheet.w - 2.0, 22.0), theme::BAR);
-        cx.fill(Rect::new(sheet.x + 1.0, sheet.y + 23.0, sheet.w - 2.0, 1.0), theme::EDGE);
+        cx.fill(
+            Rect::new(sheet.x + 1.0, sheet.y + 1.0, sheet.w - 2.0, 22.0),
+            theme::BAR,
+        );
+        cx.fill(
+            Rect::new(sheet.x + 1.0, sheet.y + 23.0, sheet.w - 2.0, 1.0),
+            theme::EDGE,
+        );
         cx.text(title, sheet.x + 10.0, sheet.y + 8.0, theme::TEXT);
         let close = Rect::new(sheet.right() - 21.0, sheet.y + 3.0, 18.0, 18.0);
         if cx.button(close, "", Btn::GHOST.icon(icons::CROSS)) {
@@ -689,11 +736,19 @@ impl Shell {
         }
         cx.tooltip(gear, cx.t("settings.title"));
 
-        let account_x = ((width - ACCOUNT_W) / 2.0).floor().min(gear.x - GAP - ACCOUNT_W).max(PAD);
+        let account_x = ((width - ACCOUNT_W) / 2.0)
+            .floor()
+            .min(gear.x - GAP - ACCOUNT_W)
+            .max(PAD);
         let account = Rect::new(account_x, 5.0, ACCOUNT_W, 26.0);
         self.account_switcher(cx, account, status);
 
-        let info = Rect::new(PAD + 2.0, 0.0, (account.x - PAD * 2.0 - 2.0).max(0.0), TOPBAR_H);
+        let info = Rect::new(
+            PAD + 2.0,
+            0.0,
+            (account.x - PAD * 2.0 - 2.0).max(0.0),
+            TOPBAR_H,
+        );
         self.info(cx, info, status, out);
     }
 
@@ -718,19 +773,47 @@ impl Shell {
                     Some(head) => cx.image(head, face),
                     None => cx.initial(face, &account.key(), account.username()),
                 }
-                cx.label(account.username(), text_x, rect.y + 4.0, text_w, theme::TEXT);
+                cx.label(
+                    account.username(),
+                    text_x,
+                    rect.y + 4.0,
+                    text_w,
+                    theme::TEXT,
+                );
                 let (text, color) = self.account_status(cx, &account, status);
                 cx.small_label(&text, text_x, rect.y + 15.0, text_w, color);
             }
             None => {
                 cx.fill(face, theme::FIELD);
-                cx.label(cx.t("account.none"), text_x, rect.y + 4.0, text_w, theme::DIM);
-                cx.small_label(cx.t("account.add_hint"), text_x, rect.y + 15.0, text_w, theme::FAINT);
+                cx.label(
+                    cx.t("account.none"),
+                    text_x,
+                    rect.y + 4.0,
+                    text_w,
+                    theme::DIM,
+                );
+                cx.small_label(
+                    cx.t("account.add_hint"),
+                    text_x,
+                    rect.y + 15.0,
+                    text_w,
+                    theme::FAINT,
+                );
             }
         }
-        cx.icon(icons::CHEVRON_DOWN, rect.right() - 12.0, rect.y + 11.0, theme::DIM);
+        cx.icon(
+            icons::CHEVRON_DOWN,
+            rect.right() - 12.0,
+            rect.y + 11.0,
+            theme::DIM,
+        );
 
-        let names: Vec<String> = self.accounts.list().iter().map(|a| a.username().to_owned()).collect();
+        let names: Vec<String> = self
+            .accounts
+            .list()
+            .iter()
+            .map(|a| a.username().to_owned())
+            .collect();
         let count = names.len();
         let current = self.accounts.selected_index();
         let manage = cx.t("account.manage").to_owned();
@@ -812,7 +895,11 @@ impl Shell {
             }
         }
         if let Some(id) = status.running {
-            let name = self.instances.iter().find(|i| i.id == id).map_or(id, |i| i.name.as_str());
+            let name = self
+                .instances
+                .iter()
+                .find(|i| i.id == id)
+                .map_or(id, |i| i.name.as_str());
             lines.push(InfoLine::new(cx.tf("info.running", &[name]), theme::ACCENT));
         }
         if status.catalog_checked && catalog::source() != catalog::Source::Online {
@@ -823,7 +910,10 @@ impl Shell {
             lines.push(InfoLine::new(cx.t(key).to_owned(), theme::WARN));
         }
         if !self.disk.assets_ready && self.selected().is_some_and(|i| !i.is_java()) {
-            lines.push(InfoLine::new(cx.t("info.assets_missing").to_owned(), theme::WARN));
+            lines.push(InfoLine::new(
+                cx.t("info.assets_missing").to_owned(),
+                theme::WARN,
+            ));
         }
         if self.rust_missing() {
             let line = InfoLine::new(cx.t("info.rust_missing").to_owned(), theme::WARN);
@@ -841,7 +931,9 @@ impl Shell {
         };
         let mut edit = TextField::new(cx.t(hint).to_owned());
         let max = match purpose {
-            Purpose::AddOffline | Purpose::RenameOffline => melon_base::auth::accounts::MAX_NAME_LEN,
+            Purpose::AddOffline | Purpose::RenameOffline => {
+                melon_base::auth::accounts::MAX_NAME_LEN
+            }
             _ => instances::MAX_NAME_LEN,
         };
         edit.set_max_length(max);
@@ -890,7 +982,11 @@ impl Shell {
         y += 22.0;
         if new_instance {
             let half = ((inner - GAP) / 2.0).floor();
-            if cx.button(Rect::new(x, y, half, BUTTON_H), cx.t("engine.melon"), Btn::NORMAL.selected(!prompt.java)) {
+            if cx.button(
+                Rect::new(x, y, half, BUTTON_H),
+                cx.t("engine.melon"),
+                Btn::NORMAL.selected(!prompt.java),
+            ) {
                 prompt.java = false;
             }
             if cx.button(
@@ -942,7 +1038,11 @@ impl Shell {
         let selected = self.settings.instance.clone().unwrap_or_default();
         let made = match prompt.purpose {
             Purpose::NewInstance => {
-                let engine = if prompt.java { Engine::Java } else { Engine::Melon };
+                let engine = if prompt.java {
+                    Engine::Java
+                } else {
+                    Engine::Melon
+                };
                 instances::create(&home, name, engine).ok()
             }
             Purpose::CopyInstance => instances::copy(&home, &selected, name).ok(),

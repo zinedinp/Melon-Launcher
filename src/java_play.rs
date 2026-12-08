@@ -1,11 +1,11 @@
 //! Start a Java Edition instance from a client jar and its version JSON.
 
-use melon_base::auth::accounts::Account;
-use melon_base::auth::alt_sessions::Provider;
-use melon_base::home;
 use crate::store::instances::Instance;
 use crate::store::java;
 use crate::store::settings::Settings;
+use melon_base::auth::accounts::Account;
+use melon_base::auth::alt_sessions::Provider;
+use melon_base::home;
 use melon_base::prepare;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -366,9 +366,11 @@ fn allowed(rules: &Value, os: &str, features: Features) -> bool {
         let system = &rule["os"];
         let os_matches = system["name"].as_str().is_none_or(|name| name == os)
             && system["arch"].as_str().is_none_or(arch_matches);
-        let features_match = rule["features"]
-            .as_object()
-            .is_none_or(|wanted| wanted.iter().all(|(name, on)| on.as_bool() == Some(features.has(name))));
+        let features_match = rule["features"].as_object().is_none_or(|wanted| {
+            wanted
+                .iter()
+                .all(|(name, on)| on.as_bool() == Some(features.has(name)))
+        });
         if os_matches && features_match {
             allow = rule["action"] == "allow";
         }
@@ -593,13 +595,21 @@ mod tests {
     fn feature_rules_stay_off_unless_joining_a_server() {
         let args = arguments();
         let off = Features::default();
-        assert_eq!(list(&args["game"], "windows", off), ["--username", "${auth_player_name}"]);
+        assert_eq!(
+            list(&args["game"], "windows", off),
+            ["--username", "${auth_player_name}"]
+        );
         let joining = Features {
             quick_play_multiplayer: true,
         };
         assert_eq!(
             list(&args["game"], "windows", joining),
-            ["--username", "${auth_player_name}", "--quickPlayMultiplayer", "${quickPlayMultiplayer}"]
+            [
+                "--username",
+                "${auth_player_name}",
+                "--quickPlayMultiplayer",
+                "${quickPlayMultiplayer}"
+            ]
         );
     }
 
@@ -608,7 +618,10 @@ mod tests {
         let jvm = list(&arguments()["jvm"], "windows", Features::default());
         assert!(jvm.contains(&"-XX:HeapDumpPath=dump".to_owned()));
         assert!(!jvm.contains(&"-XstartOnFirstThread".to_owned()));
-        assert_eq!(jvm.contains(&"-Xss1M".to_owned()), cfg!(target_arch = "x86"));
+        assert_eq!(
+            jvm.contains(&"-Xss1M".to_owned()),
+            cfg!(target_arch = "x86")
+        );
         let osx = list(&arguments()["jvm"], "osx", Features::default());
         assert!(osx.contains(&"-XstartOnFirstThread".to_owned()));
     }
@@ -621,8 +634,14 @@ mod tests {
             std::fs::write(&path, json.to_string()).unwrap();
             path
         };
-        assert!(is_version(&write("a.json", serde_json::json!({"id": "26.2"})), "26.2"));
-        assert!(!is_version(&write("b.json", serde_json::json!({"id": "26.3"})), "26.2"));
+        assert!(is_version(
+            &write("a.json", serde_json::json!({"id": "26.2"})),
+            "26.2"
+        ));
+        assert!(!is_version(
+            &write("b.json", serde_json::json!({"id": "26.3"})),
+            "26.2"
+        ));
         let profile = serde_json::json!({"id": "fabric-loader-0.17-26.2", "inheritsFrom": "26.2"});
         assert!(is_version(&write("c.json", profile), "26.2"));
         assert!(!is_version(&dir.join("missing.json"), "26.2"));
@@ -641,7 +660,10 @@ mod tests {
         assert_eq!(mojang_assets(&ready, &version), None);
         std::fs::create_dir_all(minecraft.join("assets/indexes")).unwrap();
         std::fs::write(minecraft.join("assets/indexes/34.json"), "{}").unwrap();
-        assert_eq!(mojang_assets(&ready, &version), Some(minecraft.join("assets")));
+        assert_eq!(
+            mojang_assets(&ready, &version),
+            Some(minecraft.join("assets"))
+        );
         let _ = std::fs::remove_dir_all(minecraft);
     }
 

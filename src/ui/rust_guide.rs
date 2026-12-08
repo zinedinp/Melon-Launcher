@@ -67,15 +67,22 @@ impl Shell {
         let mut parts = vec![Part::Text(cx.t("rust.intro").to_owned(), theme::DIM)];
         parts.push(match &found {
             None => Part::Text(cx.t("rust.checking").to_owned(), theme::DIM),
-            Some(Rust::Found { version, .. }) => Part::Text(cx.tf("rust.found", &[version]), theme::ACCENT),
-            Some(Rust::NoToolchain) => Part::Text(cx.t("rust.no_toolchain").to_owned(), theme::WARN),
+            Some(Rust::Found { version, .. }) => {
+                Part::Text(cx.tf("rust.found", &[version]), theme::ACCENT)
+            }
+            Some(Rust::NoToolchain) => {
+                Part::Text(cx.t("rust.no_toolchain").to_owned(), theme::WARN)
+            }
             Some(Rust::Missing) => Part::Text(cx.t("rust.missing").to_owned(), theme::DANGER),
         });
         let step = |key: &'static str| Part::Text(cx.t(key).to_owned(), theme::TEXT);
         match &found {
             Some(Rust::Found { .. }) | None => {}
             Some(Rust::NoToolchain) => {
-                parts.extend([step("rust.step_default"), Part::Command(toolchain::RUSTUP_DEFAULT)]);
+                parts.extend([
+                    step("rust.step_default"),
+                    Part::Command(toolchain::RUSTUP_DEFAULT),
+                ]);
             }
             Some(Rust::Missing) if cfg!(windows) => parts.extend([
                 step("rust.win_step1"),
@@ -94,12 +101,19 @@ impl Shell {
         }
 
         let height = |cx: &Cx, part: &Part| match part {
-            Part::Text(text, _) => cx.ui.wrap(text, inner / SMALL).len() as f32 * LINE * SMALL + 4.0,
+            Part::Text(text, _) => {
+                cx.ui.wrap(text, inner / SMALL).len() as f32 * LINE * SMALL + 4.0
+            }
             Part::Command(_) => COMMAND_H + 4.0,
         };
         let body: f32 = parts.iter().map(|part| height(cx, part)).sum();
         let h = (PAD * 2.0 + LINE + GAP + body + GAP + BUTTON_H).min(cx.height() - 8.0);
-        let panel = Rect::new(((cx.width() - w) / 2.0).round(), ((cx.height() - h) / 2.0).round(), w, h);
+        let panel = Rect::new(
+            ((cx.width() - w) / 2.0).round(),
+            ((cx.height() - h) / 2.0).round(),
+            w,
+            h,
+        );
         cx.frame(panel, theme::PANEL, theme::FAINT);
         cx.clip(panel);
         let x = panel.x + PAD;
@@ -115,11 +129,21 @@ impl Shell {
                     let copy_w = 46.0;
                     let field = Rect::new(x, y, inner - copy_w - 4.0, COMMAND_H);
                     cx.frame(field, theme::FIELD, theme::EDGE);
-                    if cx.small_path(command, field.x + 4.0, field.y + 5.0, field.w - 8.0, theme::TEXT) {
+                    if cx.small_path(
+                        command,
+                        field.x + 4.0,
+                        field.y + 5.0,
+                        field.w - 8.0,
+                        theme::TEXT,
+                    ) {
                         cx.tooltip(field, command);
                     }
                     let copy = Rect::new(field.right() + 4.0, y, copy_w, COMMAND_H);
-                    let label = if copied { "common.copied" } else { "common.copy" };
+                    let label = if copied {
+                        "common.copied"
+                    } else {
+                        "common.copy"
+                    };
                     if cx.button(copy, cx.t(label), Btn::NORMAL.small()) {
                         melon_base::platform::copy_to_clipboard(command);
                         self.copied_at = Some(Instant::now());
@@ -135,10 +159,18 @@ impl Shell {
         if cx.button(site, cx.t("rust.open_site"), Btn::NORMAL) {
             melon_base::platform::open_url(toolchain::RUSTUP_URL);
         }
-        if cx.button(again, cx.t("rust.check_again"), Btn::NORMAL.enabled(found.is_some())) {
+        if cx.button(
+            again,
+            cx.t("rust.check_again"),
+            Btn::NORMAL.enabled(found.is_some()),
+        ) {
             self.rust.look_again();
         }
-        let primary = if matches!(found, Some(Rust::Found { .. })) { Btn::PRIMARY } else { Btn::NORMAL };
+        let primary = if matches!(found, Some(Rust::Found { .. })) {
+            Btn::PRIMARY
+        } else {
+            Btn::NORMAL
+        };
         if cx.button(close, cx.t("common.close"), primary) {
             self.rust_guide = false;
         }

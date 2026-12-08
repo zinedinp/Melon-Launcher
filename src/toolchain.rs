@@ -16,7 +16,10 @@ pub const RUSTUP_DEFAULT: &str = "rustup default stable";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rust {
     /// `rustc --version`'s line, and the folder that holds both tools.
-    Found { version: String, bin: PathBuf },
+    Found {
+        version: String,
+        bin: PathBuf,
+    },
     /// The tools are there (rustup's proxies), but they run no toolchain.
     NoToolchain,
     Missing,
@@ -33,10 +36,12 @@ fn has_tools(dir: &Path) -> bool {
 
 /// rustup's `bin` folder: `CARGO_HOME`'s, else `.cargo` in the user's home.
 fn rustup_bin() -> Option<PathBuf> {
-    let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
-        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        std::env::var_os(home).map(|home| PathBuf::from(home).join(".cargo"))
-    })?;
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            std::env::var_os(home).map(|home| PathBuf::from(home).join(".cargo"))
+        })?;
     Some(cargo_home.join("bin"))
 }
 
@@ -57,7 +62,9 @@ pub fn detect() -> Rust {
         return Rust::Missing;
     }
     dirs.into_iter()
-        .find_map(|bin| version(&bin.join(exe("rustc"))).map(|version| Rust::Found { version, bin }))
+        .find_map(|bin| {
+            version(&bin.join(exe("rustc"))).map(|version| Rust::Found { version, bin })
+        })
         .unwrap_or(Rust::NoToolchain)
 }
 

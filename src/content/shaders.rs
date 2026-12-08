@@ -30,14 +30,21 @@ pub fn list(dir: &Path) -> Vec<Pack> {
             if name.starts_with('.') {
                 return None;
             }
-            let zip = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            let zip = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
             let zip_bytes = match (path.is_dir(), zip) {
                 (true, _) => None,
                 (false, true) => Some(entry.metadata().ok()?.len()),
                 (false, false) => return None,
             };
             let format = melon_base::shaderpack::format_at(&path);
-            Some(Pack { name, path, zip_bytes, format })
+            Some(Pack {
+                name,
+                path,
+                zip_bytes,
+                format,
+            })
         })
         .collect();
     packs.sort_by_key(|pack| pack.name.to_lowercase());

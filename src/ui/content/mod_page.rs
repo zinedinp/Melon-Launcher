@@ -93,14 +93,22 @@ impl Editor {
         for (index, option) in self.options.iter().enumerate() {
             let boxed = matches!(
                 option.kind,
-                Kind::Int { .. } | Kind::Float { .. } | Kind::Text { .. } | Kind::Color { .. } | Kind::Key { .. } | Kind::List { .. }
+                Kind::Int { .. }
+                    | Kind::Float { .. }
+                    | Kind::Text { .. }
+                    | Kind::Color { .. }
+                    | Kind::Key { .. }
+                    | Kind::List { .. }
             );
             let Some(value) = self.work.get(&option.id).filter(|_| boxed) else {
                 continue;
             };
             let mut field = TextField::new("");
             match option.kind {
-                Kind::Text { max_length: Some(max), .. } => field.set_max_length(max as usize),
+                Kind::Text {
+                    max_length: Some(max),
+                    ..
+                } => field.set_max_length(max as usize),
                 Kind::Color { alpha, .. } => field.set_max_length(if alpha { 9 } else { 7 }),
                 _ => {}
             }
@@ -132,7 +140,11 @@ impl Editor {
     /// A box changed: its value if the option takes it, marked otherwise.
     fn edited(&mut self, index: usize) {
         let option = &self.options[index];
-        let text = self.fields.get(&index).map(TextField::value).unwrap_or_default();
+        let text = self
+            .fields
+            .get(&index)
+            .map(TextField::value)
+            .unwrap_or_default();
         match Value::from_text(&option.kind, &text).and_then(|v| option.check_value(&v).ok()) {
             Some(value) => {
                 self.invalid.remove(&index);
@@ -146,13 +158,27 @@ impl Editor {
 
     /// One step up or down of a number.
     fn step(&mut self, index: usize, up: bool) {
-        let next = match (&self.options[index].kind, self.work.get(&self.options[index].id)) {
+        let next = match (
+            &self.options[index].kind,
+            self.work.get(&self.options[index].id),
+        ) {
             (Kind::Int { min, max, step, .. }, Some(Value::Int(v))) => {
                 let step = (*step).max(1);
-                Value::Int(if up { v.saturating_add(step) } else { v.saturating_sub(step) }.clamp(*min, *max))
+                Value::Int(
+                    if up {
+                        v.saturating_add(step)
+                    } else {
+                        v.saturating_sub(step)
+                    }
+                    .clamp(*min, *max),
+                )
             }
             (Kind::Float { min, max, step, .. }, Some(Value::Float(v))) => {
-                let step = if *step > 0.0 { *step } else { (max - min) / FREE_STEPS };
+                let step = if *step > 0.0 {
+                    *step
+                } else {
+                    (max - min) / FREE_STEPS
+                };
                 let next = if up { v + step } else { v - step };
                 Value::Float(next.clamp(*min, *max))
             }
@@ -192,7 +218,12 @@ pub(super) enum PageAsk {
 }
 
 impl ModPage {
-    pub(super) fn new(entry: &Entry, installed: &InstalledMod, game_dir: PathBuf, language: &str) -> Option<Self> {
+    pub(super) fn new(
+        entry: &Entry,
+        installed: &InstalledMod,
+        game_dir: PathBuf,
+        language: &str,
+    ) -> Option<Self> {
         let manifest = installed.manifest.as_ref().ok()?.clone();
         let config = installed.config_schema().map(|schema| {
             schema.map_err(|e| e.to_string()).map(|schema| {
@@ -218,9 +249,19 @@ impl ModPage {
         &self.manifest
     }
 
-    pub(super) fn frame(&mut self, cx: &mut Cx, textures: &mut Textures, menu_icons: &mut crate::web::Icons, area: Rect) -> Option<PageAsk> {
+    pub(super) fn frame(
+        &mut self,
+        cx: &mut Cx,
+        textures: &mut Textures,
+        menu_icons: &mut crate::web::Icons,
+        area: Rect,
+    ) -> Option<PageAsk> {
         let mut ask = None;
-        let footer_h = if matches!(self.config, Some(Ok(_))) { BUTTON_H + 8.0 } else { 0.0 };
+        let footer_h = if matches!(self.config, Some(Ok(_))) {
+            BUTTON_H + 8.0
+        } else {
+            0.0
+        };
         let back = Rect::new(area.x, area.y, 70.0, BUTTON_H);
         if cx.button(back, cx.t("mod.page.back"), Btn::GHOST.small()) {
             ask = Some(PageAsk::Back);
@@ -266,7 +307,10 @@ impl ModPage {
         self.scroll = scroll;
 
         if footer_h > 0.0
-            && let Some(note) = self.footer(cx, Rect::new(area.x, area.bottom() - BUTTON_H, area.w, BUTTON_H))
+            && let Some(note) = self.footer(
+                cx,
+                Rect::new(area.x, area.bottom() - BUTTON_H, area.w, BUTTON_H),
+            )
         {
             ask = Some(note);
         }
@@ -274,12 +318,33 @@ impl ModPage {
     }
 
     /// Icon, name, version, authors and description. Returns the y below.
-    fn header(&self, cx: &mut Cx, textures: &mut Textures, menu_icons: &mut crate::web::Icons, x: f32, y: f32, w: f32) -> f32 {
+    fn header(
+        &self,
+        cx: &mut Cx,
+        textures: &mut Textures,
+        menu_icons: &mut crate::web::Icons,
+        x: f32,
+        y: f32,
+        w: f32,
+    ) -> f32 {
         let manifest = self.manifest();
-        draw_icon(cx, textures, menu_icons, &self.entry.icon, &self.entry.name, Rect::new(x, y, ICON, ICON));
+        draw_icon(
+            cx,
+            textures,
+            menu_icons,
+            &self.entry.icon,
+            &self.entry.name,
+            Rect::new(x, y, ICON, ICON),
+        );
         let text_x = x + ICON + 10.0;
         let text_w = w - ICON - 10.0;
-        cx.label(manifest.display_name(), text_x, y + 4.0, text_w, theme::TEXT);
+        cx.label(
+            manifest.display_name(),
+            text_x,
+            y + 4.0,
+            text_w,
+            theme::TEXT,
+        );
         let version = cx.tf("mod.page.version", &[&manifest.info.version.to_string()]);
         cx.small_label(&version, text_x, y + 17.0, text_w, theme::DIM);
         if !manifest.info.authors.is_empty() {
@@ -316,13 +381,23 @@ impl ModPage {
         let permissions = if manifest.info.permissions.is_empty() {
             cx.t("mod.page.permissions.none").to_owned()
         } else {
-            manifest.info.permissions.iter().map(pumpkin_mod::Permission::as_str).collect::<Vec<_>>().join(", ")
+            manifest
+                .info
+                .permissions
+                .iter()
+                .map(pumpkin_mod::Permission::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let dependencies = manifest
             .dependencies
             .iter()
             .map(|(id, dependency)| {
-                let optional = if dependency.optional() { cx.t("mod.page.optional") } else { "" };
+                let optional = if dependency.optional() {
+                    cx.t("mod.page.optional")
+                } else {
+                    ""
+                };
                 format!("{id} {}{optional}", dependency.req())
             })
             .collect::<Vec<_>>()
@@ -366,7 +441,11 @@ impl ModPage {
             let segments: Vec<Segment> = labels
                 .iter()
                 .enumerate()
-                .map(|(i, label)| Segment { label: label.as_str(), count: None, selected: i == editor.category })
+                .map(|(i, label)| Segment {
+                    label: label.as_str(),
+                    count: None,
+                    selected: i == editor.category,
+                })
                 .collect();
             if let (Some(i), _) = tabs::view_bar(cx, Rect::new(x, y, w, tabs::VIEW_H), &segments) {
                 editor.category = i;
@@ -415,17 +494,27 @@ impl ModPage {
             editor.reset();
         }
         cx.tooltip(reset, cx.t("mod.page.reset_tip"));
-        if cx.button(revert, cx.t("mod.page.revert"), Btn::NORMAL.enabled(changed)) {
+        if cx.button(
+            revert,
+            cx.t("mod.page.revert"),
+            Btn::NORMAL.enabled(changed),
+        ) {
             editor.revert();
         }
-        if cx.button(save, cx.t("mod.page.save"), Btn::PRIMARY.enabled(changed && valid)) {
-            return Some(match editor.schema.save(&self.game_dir, &id, &editor.work) {
-                Ok(()) => {
-                    editor.saved = editor.work.clone();
-                    PageAsk::Note(cx.t("mod.page.saved").to_owned(), false)
-                }
-                Err(error) => PageAsk::Note(format!("config/{id}.toml: {error}"), true),
-            });
+        if cx.button(
+            save,
+            cx.t("mod.page.save"),
+            Btn::PRIMARY.enabled(changed && valid),
+        ) {
+            return Some(
+                match editor.schema.save(&self.game_dir, &id, &editor.work) {
+                    Ok(()) => {
+                        editor.saved = editor.work.clone();
+                        PageAsk::Note(cx.t("mod.page.saved").to_owned(), false)
+                    }
+                    Err(error) => PageAsk::Note(format!("config/{id}.toml: {error}"), true),
+                },
+            );
         }
         if !valid {
             cx.tooltip(save, cx.t("mod.page.invalid"));
@@ -444,21 +533,46 @@ pub(super) fn provides(cx: &Cx, manifest: &Manifest) -> String {
         (!p.wasm.is_empty(), "mod.page.provides.wasm"),
         (p.native.is_some(), "mod.page.provides.native"),
     ];
-    let named: Vec<&str> = parts.iter().filter(|(on, _)| *on).map(|(_, key)| cx.t(key)).collect();
-    if named.is_empty() { "-".to_owned() } else { named.join(", ") }
+    let named: Vec<&str> = parts
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, key)| cx.t(key))
+        .collect();
+    if named.is_empty() {
+        "-".to_owned()
+    } else {
+        named.join(", ")
+    }
 }
 
 /// A group's header: folds it on a press. Returns the y below.
-fn group_row(cx: &mut Cx, group: &mut GroupRow, tr: &dyn Fn(&str) -> String, x: f32, y: f32, w: f32) -> f32 {
+fn group_row(
+    cx: &mut Cx,
+    group: &mut GroupRow,
+    tr: &dyn Fn(&str) -> String,
+    x: f32,
+    y: f32,
+    w: f32,
+) -> f32 {
     let rect = Rect::new(x, y, w, GROUP_H);
     if cx.hot(rect) {
         cx.pointer();
         cx.fill(rect, theme::alpha(theme::HOVER, 0.5));
     }
-    let chevron = if group.collapsed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
+    let chevron = if group.collapsed {
+        icons::CHEVRON_RIGHT
+    } else {
+        icons::CHEVRON_DOWN
+    };
     let (cw, ch) = icons::size(chevron);
     cx.icon(chevron, x + 4.0, y + (GROUP_H - ch) / 2.0, theme::DIM);
-    cx.label(&tr(&group.name), x + 10.0 + cw, y + 5.0, w - 20.0, theme::ACCENT);
+    cx.label(
+        &tr(&group.name),
+        x + 10.0 + cw,
+        y + 5.0,
+        w - 20.0,
+        theme::ACCENT,
+    );
     if let Some(description) = &group.description {
         cx.tooltip(rect, &tr(description));
     }
@@ -470,7 +584,14 @@ fn group_row(cx: &mut Cx, group: &mut GroupRow, tr: &dyn Fn(&str) -> String, x: 
 
 /// One option at `at`'s top left and width: name, description and when a change applies on the
 /// left, its control on the right. Returns the y below.
-fn option_row(cx: &mut Cx, editor: &mut Editor, index: usize, tr: &dyn Fn(&str) -> String, view: Rect, at: Rect) -> f32 {
+fn option_row(
+    cx: &mut Cx,
+    editor: &mut Editor,
+    index: usize,
+    tr: &dyn Fn(&str) -> String,
+    view: Rect,
+    at: Rect,
+) -> f32 {
     let (x, y, w) = (at.x, at.y, at.w);
     let option = editor.options[index].clone();
     let text_w = w - VALUE_W - 12.0;
@@ -489,7 +610,8 @@ fn option_row(cx: &mut Cx, editor: &mut Editor, index: usize, tr: &dyn Fn(&str) 
         Apply::World => Some("mod.page.apply.world"),
         Apply::Restart => Some("mod.page.apply.restart"),
     };
-    let height = (14.0 + (lines.len() + usize::from(apply.is_some())) as f32 * LINE * SMALL).max(BUTTON_H + 4.0);
+    let height = (14.0 + (lines.len() + usize::from(apply.is_some())) as f32 * LINE * SMALL)
+        .max(BUTTON_H + 4.0);
     // Off screen: only its height counts.
     if y + height < view.y || y > view.bottom() {
         return y + height + 4.0;
@@ -536,14 +658,28 @@ fn option_row(cx: &mut Cx, editor: &mut Editor, index: usize, tr: &dyn Fn(&str) 
             if cx.button(plus, "+", Btn::NORMAL.enabled(editable)) {
                 editor.step(index, true);
             }
-            let rect = Rect::new(minus.right() + 3.0, control.y, VALUE_W - 2.0 * STEP_W - 6.0, BUTTON_H);
+            let rect = Rect::new(
+                minus.right() + 3.0,
+                control.y,
+                VALUE_W - 2.0 * STEP_W - 6.0,
+                BUTTON_H,
+            );
             boxed(cx, editor, index, rect, editable);
         }
         (Kind::Color { .. }, Some(Value::Text(_))) => {
             let swatch = Rect::new(control.x, control.y, BUTTON_H, BUTTON_H);
-            let text = editor.fields.get(&index).map(TextField::value).unwrap_or_default();
+            let text = editor
+                .fields
+                .get(&index)
+                .map(TextField::value)
+                .unwrap_or_default();
             cx.frame(swatch, color_of(&text).unwrap_or(theme::FIELD), theme::EDGE);
-            let rect = Rect::new(swatch.right() + 4.0, control.y, VALUE_W - BUTTON_H - 4.0, BUTTON_H);
+            let rect = Rect::new(
+                swatch.right() + 4.0,
+                control.y,
+                VALUE_W - BUTTON_H - 4.0,
+                BUTTON_H,
+            );
             boxed(cx, editor, index, rect, editable);
         }
         (Kind::Text { .. } | Kind::Key { .. } | Kind::List { .. }, Some(_)) => {
@@ -562,7 +698,13 @@ fn boxed(cx: &mut Cx, editor: &mut Editor, index: usize, rect: Rect, editable: b
     if !editable {
         field.set_focused(false);
         cx.frame(rect, theme::PANEL, theme::EDGE);
-        cx.small_label(&field.value(), rect.x + 4.0, rect.y + 6.0, rect.w - 8.0, theme::FAINT);
+        cx.small_label(
+            &field.value(),
+            rect.x + 4.0,
+            rect.y + 6.0,
+            rect.w - 8.0,
+            theme::FAINT,
+        );
         return;
     }
     if cx.field(field, rect).changed {
@@ -609,7 +751,10 @@ impl ContentMenu {
 
     /// Opens the page of mod row `index`.
     pub(super) fn open_page(&mut self, index: usize, language: &str) {
-        let (Some(entry), Some(game_dir)) = (self.contents.mods.get(index), self.contents.game_dir.clone()) else {
+        let (Some(entry), Some(game_dir)) = (
+            self.contents.mods.get(index),
+            self.contents.game_dir.clone(),
+        ) else {
             return;
         };
         let Some(installed) = entry.installed.clone() else {
@@ -668,7 +813,11 @@ step = 2
         editor.step(count, true);
         assert_eq!(editor.work.get("count"), Some(&Value::Int(10)));
         assert_eq!(editor.fields[&count].value(), "10");
-        let hardness = editor.options.iter().position(|o| o.id == "hardness").unwrap();
+        let hardness = editor
+            .options
+            .iter()
+            .position(|o| o.id == "hardness")
+            .unwrap();
         editor.step(hardness, false);
         assert_eq!(editor.work.get("hardness"), Some(&Value::Float(4.5)));
     }
@@ -676,7 +825,11 @@ step = 2
     #[test]
     fn a_box_takes_only_what_its_option_takes() {
         let mut editor = editor(SCHEMA);
-        let hardness = editor.options.iter().position(|o| o.id == "hardness").unwrap();
+        let hardness = editor
+            .options
+            .iter()
+            .position(|o| o.id == "hardness")
+            .unwrap();
         editor.fields.get_mut(&hardness).unwrap().set_value("99");
         editor.edited(hardness);
         assert!(editor.invalid.contains(&hardness));
@@ -692,7 +845,11 @@ step = 2
     #[test]
     fn an_option_waits_for_its_switch() {
         let mut editor = editor(SCHEMA);
-        let hardness = editor.options.iter().position(|o| o.id == "hardness").unwrap();
+        let hardness = editor
+            .options
+            .iter()
+            .position(|o| o.id == "hardness")
+            .unwrap();
         assert!(editor.editable(hardness));
         editor.set(0, &Value::Bool(false));
         assert!(!editor.editable(hardness));

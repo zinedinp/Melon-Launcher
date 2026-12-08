@@ -40,7 +40,14 @@ pub(super) fn badge(cx: &mut Cx, text: &str, x: f32, y: f32, max: f32) -> f32 {
 }
 
 /// Name, version and badge on one line, cut to `w`.
-pub(super) fn title_line(cx: &mut Cx, (name, version, badge_text): (&str, &str, &str), x: f32, y: f32, w: f32, color: theme::Color) {
+pub(super) fn title_line(
+    cx: &mut Cx,
+    (name, version, badge_text): (&str, &str, &str),
+    x: f32,
+    y: f32,
+    w: f32,
+    color: theme::Color,
+) {
     let name_w = (cx.text_width(name)).min(w * 0.6);
     cx.label(name, x, y, name_w + 1.0, color);
     let mut at = x + name_w + 6.0;
@@ -64,7 +71,13 @@ impl ContentMenu {
                 Kind::Plugins => "content.no_plugins",
                 Kind::Shaders => "content.no_shaders",
             };
-            cx.paragraph(cx.t(key), inner.x + 8.0, inner.y + 10.0, inner.w - 16.0, theme::DIM);
+            cx.paragraph(
+                cx.t(key),
+                inner.x + 8.0,
+                inner.y + 10.0,
+                inner.w - 16.0,
+                theme::DIM,
+            );
             return;
         }
         let content_h = count as f32 * ROW_H;
@@ -109,14 +122,32 @@ impl ContentMenu {
         }
     }
 
-    fn row(&mut self, cx: &mut Cx, textures: &mut Textures, kind: Kind, index: usize, entry: &Entry, row: Rect) -> Option<Ask> {
+    fn row(
+        &mut self,
+        cx: &mut Cx,
+        textures: &mut Textures,
+        kind: Kind,
+        index: usize,
+        entry: &Entry,
+        row: Rect,
+    ) -> Option<Ask> {
         let mut ask = None;
         if cx.hot(row) {
             cx.fill(row, theme::alpha(theme::HOVER, 0.5));
         }
-        cx.fill(Rect::new(row.x + 6.0, row.bottom() - 1.0, row.w - 12.0, 1.0), theme::alpha(theme::EDGE, 0.6));
+        cx.fill(
+            Rect::new(row.x + 6.0, row.bottom() - 1.0, row.w - 12.0, 1.0),
+            theme::alpha(theme::EDGE, 0.6),
+        );
         let icon = Rect::new(row.x + 6.0, row.y + (ROW_H - ICON) / 2.0, ICON, ICON);
-        draw_icon(cx, textures, &mut self.icons, &entry.icon, &entry.name, icon);
+        draw_icon(
+            cx,
+            textures,
+            &mut self.icons,
+            &entry.icon,
+            &entry.name,
+            icon,
+        );
 
         let mid = row.y + (ROW_H - SMALL_BTN) / 2.0;
         let toggle = Rect::new(row.right() - 26.0, row.y, 20.0, ROW_H);
@@ -136,9 +167,18 @@ impl ContentMenu {
             };
             cx.tooltip(toggle, tip);
         }
-        let manifest = entry.installed.as_ref().and_then(|i| i.manifest.as_ref().ok());
+        let manifest = entry
+            .installed
+            .as_ref()
+            .and_then(|i| i.manifest.as_ref().ok());
         let mod_config = manifest.is_some_and(|m| m.provides.config);
-        if cx.button(config, "", Btn::NORMAL.icon(icons::GEAR).enabled(entry.config.is_some() || mod_config)) {
+        if cx.button(
+            config,
+            "",
+            Btn::NORMAL
+                .icon(icons::GEAR)
+                .enabled(entry.config.is_some() || mod_config),
+        ) {
             if mod_config {
                 ask = Some(Ask::Open(index));
             } else if let Some(path) = &entry.config {
@@ -146,11 +186,21 @@ impl ContentMenu {
             }
         }
         let has_config = entry.config.is_some() || mod_config;
-        cx.tooltip(config, cx.t(if has_config { "content.config" } else { "content.no_config" }));
+        cx.tooltip(
+            config,
+            cx.t(if has_config {
+                "content.config"
+            } else {
+                "content.no_config"
+            }),
+        );
 
         let sha = self.sha(&entry.path, entry.stamp);
         let (label, full) = match sha {
-            Hash::Done(hash) => (hash[..SHA_SHOWN.min(hash.len())].to_owned(), Some(hash.to_owned())),
+            Hash::Done(hash) => (
+                hash[..SHA_SHOWN.min(hash.len())].to_owned(),
+                Some(hash.to_owned()),
+            ),
             Hash::Pending => ("...".to_owned(), None),
             Hash::Failed => ("-".to_owned(), None),
         };
@@ -177,12 +227,27 @@ impl ContentMenu {
             (None, Some(false)) => theme::FAINT,
             _ => theme::TEXT,
         };
-        title_line(cx, (&entry.name, &entry.version, entry.api.as_deref().unwrap_or("")), text_x, row.y + 6.0, text_w, color);
+        title_line(
+            cx,
+            (
+                &entry.name,
+                &entry.version,
+                entry.api.as_deref().unwrap_or(""),
+            ),
+            text_x,
+            row.y + 6.0,
+            text_w,
+            color,
+        );
         let description = match (&entry.error, kind) {
             (Some(error), _) => error.clone(),
-            (None, Kind::Shaders) if entry.description.is_empty() => {
-                cx.t(if entry.enabled == Some(true) { "content.shader_active" } else { "content.shader_off" }).to_owned()
-            }
+            (None, Kind::Shaders) if entry.description.is_empty() => cx
+                .t(if entry.enabled == Some(true) {
+                    "content.shader_active"
+                } else {
+                    "content.shader_off"
+                })
+                .to_owned(),
             (None, _) => entry.description.clone(),
         };
         cx.small_label(&description, text_x, row.y + 19.0, text_w, theme::DIM);
@@ -193,10 +258,16 @@ impl ContentMenu {
                     pumpkin_mod::Side::Server => cx.t("mod.side.server"),
                     pumpkin_mod::Side::Both => cx.t("mod.side.both"),
                 };
-                format!("{} - {} - {side}", entry.file, super::mod_page::provides(cx, manifest))
+                format!(
+                    "{} - {} - {side}",
+                    entry.file,
+                    super::mod_page::provides(cx, manifest)
+                )
             }
             (None, Some(name)) => cx.tf("content.from_mod", &[name]),
-            (None, None) if entry.stamp.is_none() && kind == Kind::Shaders => format!("{} - {}", entry.file, cx.t("content.shader_folder")),
+            (None, None) if entry.stamp.is_none() && kind == Kind::Shaders => {
+                format!("{} - {}", entry.file, cx.t("content.shader_folder"))
+            }
             (None, None) => entry.file.clone(),
         };
         if let Some(source) = &entry.source {
@@ -204,11 +275,17 @@ impl ContentMenu {
         }
         cx.small_label(&detail, text_x, row.y + 29.0, text_w, theme::FAINT);
         // A press on the rest of a mod's row opens its page.
-        if ask.is_none() && manifest.is_some() && cx.clicked(Rect::new(row.x, row.y, sha_rect.x - row.x, ROW_H)) {
+        if ask.is_none()
+            && manifest.is_some()
+            && cx.clicked(Rect::new(row.x, row.y, sha_rect.x - row.x, ROW_H))
+        {
             ask = Some(Ask::Open(index));
         }
         if manifest.is_some() {
-            cx.tooltip(Rect::new(text_x, row.y, text_w, ROW_H), cx.t("content.mod_page"));
+            cx.tooltip(
+                Rect::new(text_x, row.y, text_w, ROW_H),
+                cx.t("content.mod_page"),
+            );
         }
         ask
     }

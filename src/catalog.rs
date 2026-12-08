@@ -200,7 +200,10 @@ mod tests {
 
     #[test]
     fn versions_compare_by_number() {
-        assert_eq!(compare_versions("0.10.0+mc26.3", "0.9.7+mc26.3"), Ordering::Greater);
+        assert_eq!(
+            compare_versions("0.10.0+mc26.3", "0.9.7+mc26.3"),
+            Ordering::Greater
+        );
         assert_eq!(compare_versions("0.7.5", "0.7.6"), Ordering::Less);
         assert_eq!(compare_versions("0.1.1", "0.1.1"), Ordering::Equal);
     }
@@ -215,8 +218,15 @@ mod tests {
         let (catalog, _) = cached(&home, &key.cdn()).expect("signed cache");
         assert_eq!(catalog.latest.game, "0.7.6+mc26.3");
         assert!(cached(&home, &crate::cdn::tests::TestKey::new().cdn()).is_none());
-        std::fs::write(cache_path(&home), br#"{"latest":{"game":"9.9.9","launcher":""}}"#).unwrap();
-        assert!(cached(&home, &key.cdn()).is_none(), "an edited cache is refused");
+        std::fs::write(
+            cache_path(&home),
+            br#"{"latest":{"game":"9.9.9","launcher":""}}"#,
+        )
+        .unwrap();
+        assert!(
+            cached(&home, &key.cdn()).is_none(),
+            "an edited cache is refused"
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -233,6 +243,9 @@ mod tests {
             "game":[{"version":"0.7.6+mc26.3","platforms":{"linux-x86-64":{"sha256":"ab"}}}]}"#;
         let catalog = parse_bytes(text).unwrap();
         assert_eq!(catalog.latest.game, "0.7.6+mc26.3");
-        assert_eq!(catalog.game[0].platforms["linux-x86-64"].sha256.as_deref(), Some("ab"));
+        assert_eq!(
+            catalog.game[0].platforms["linux-x86-64"].sha256.as_deref(),
+            Some("ab")
+        );
     }
 }

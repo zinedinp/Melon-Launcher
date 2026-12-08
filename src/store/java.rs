@@ -44,8 +44,18 @@ fn candidate_homes() -> Vec<PathBuf> {
     homes.extend(env("JAVA_HOME"));
     let mut roots = Vec::new();
     if cfg!(windows) {
-        for base in ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(|n| env(n)) {
-            for vendor in ["Java", "Eclipse Adoptium", "Microsoft", "Zulu", "BellSoft", "Amazon Corretto"] {
+        for base in ["ProgramFiles", "ProgramFiles(x86)"]
+            .iter()
+            .filter_map(|n| env(n))
+        {
+            for vendor in [
+                "Java",
+                "Eclipse Adoptium",
+                "Microsoft",
+                "Zulu",
+                "BellSoft",
+                "Amazon Corretto",
+            ] {
                 roots.push(base.join(vendor));
             }
         }
@@ -98,7 +108,9 @@ pub fn detect() -> Vec<Runtime> {
         if !bin.is_file() {
             return;
         }
-        let bin = std::fs::canonicalize(&bin).map(strip_verbatim).unwrap_or(bin);
+        let bin = std::fs::canonicalize(&bin)
+            .map(strip_verbatim)
+            .unwrap_or(bin);
         if found.iter().any(|r| r.path == bin) {
             return;
         }

@@ -112,7 +112,10 @@ impl PadTest {
 }
 
 fn gamepads(hub: &Automatix) -> Vec<Device> {
-    hub.devices().into_iter().filter(|d| d.kind == Kind::Gamepad).collect()
+    hub.devices()
+        .into_iter()
+        .filter(|d| d.kind == Kind::Gamepad)
+        .collect()
 }
 
 /// A face button's name on this family's pads.
@@ -176,7 +179,12 @@ fn connection(cx: &Cx, device: &Device) -> String {
         Power::Charged => "100%".to_owned(),
         _ => String::new(),
     };
-    [link, power.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
+    [link, power.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn origin_key(origin: Origin) -> Option<&'static str> {
@@ -194,7 +202,13 @@ pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest, glyphs: &mut Glyphs) {
     let (x, y) = (page.x, page.y);
     let Some(hub) = &test.hub else {
         let error = test.error.clone().unwrap_or_default();
-        cx.paragraph(&cx.tf("controllers.error", &[&error]), x, y, page.w, theme::DANGER);
+        cx.paragraph(
+            &cx.tf("controllers.error", &[&error]),
+            x,
+            y,
+            page.w,
+            theme::DANGER,
+        );
         return;
     };
     let pads = gamepads(hub);
@@ -229,7 +243,10 @@ pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest, glyphs: &mut Glyphs) {
     }
 
     let detail = Rect::new(x + LIST_W + 16.0, y, page.w - LIST_W - 16.0, page.h);
-    if let Some(pad) = test.selected.and_then(|id| pads.iter().find(|d| d.id == id)) {
+    if let Some(pad) = test
+        .selected
+        .and_then(|id| pads.iter().find(|d| d.id == id))
+    {
         let state = hub.state(pad.id).unwrap_or_default();
         let (colour, refused) = details(cx, detail, pad, &state, hub, test.colour, glyphs);
         test.colour = colour;
@@ -237,7 +254,13 @@ pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest, glyphs: &mut Glyphs) {
             test.refused = Some(refused.to_string());
         }
         if let Some(refused) = &test.refused {
-            cx.paragraph(refused, detail.x, detail.y + detail.h - 30.0, detail.w, theme::WARN);
+            cx.paragraph(
+                refused,
+                detail.x,
+                detail.y + detail.h - 30.0,
+                detail.w,
+                theme::WARN,
+            );
         }
     }
 }
@@ -280,14 +303,21 @@ fn details(
         (Requirement::CLASSIC_2D, "controllers.fit.classic"),
         (Requirement::POINTER, "controllers.fit.pointer"),
     ] {
-        let (mark, color) = if pad.meets(requirement) { ("✓", theme::ACCENT) } else { ("✗", theme::FAINT) };
+        let (mark, color) = if pad.meets(requirement) {
+            ("✓", theme::ACCENT)
+        } else {
+            ("✗", theme::FAINT)
+        };
         cx.small_label(&format!("{mark} {}", cx.t(key)), x, y, w, color);
         y += 12.0;
     }
     y += 8.0;
 
     // Sticks, triggers.
-    for (i, (ax, ay)) in [(Axis::LeftX, Axis::LeftY), (Axis::RightX, Axis::RightY)].into_iter().enumerate() {
+    for (i, (ax, ay)) in [(Axis::LeftX, Axis::LeftY), (Axis::RightX, Axis::RightY)]
+        .into_iter()
+        .enumerate()
+    {
         let left = x + i as f32 * (STICK + 12.0);
         let rect = Rect::new(left, y, STICK, STICK);
         cx.frame(rect, theme::FIELD, theme::EDGE);
@@ -295,7 +325,10 @@ fn details(
         let dot_y = y + (state.axis(ay) + 1.0) / 2.0 * (STICK - 6.0);
         cx.fill(Rect::new(dot_x, dot_y, 6.0, 6.0), theme::ACCENT);
     }
-    for (i, axis) in [Axis::LeftTrigger, Axis::RightTrigger].into_iter().enumerate() {
+    for (i, axis) in [Axis::LeftTrigger, Axis::RightTrigger]
+        .into_iter()
+        .enumerate()
+    {
         let left = x + 2.0 * (STICK + 12.0) + i as f32 * 18.0;
         cx.frame(Rect::new(left, y, 10.0, STICK), theme::FIELD, theme::EDGE);
         let h = state.axis(axis) * STICK;
@@ -324,12 +357,18 @@ fn details(
             .button(set, button.name(), Size::Large)
             .and_then(|path| glyphs.get(path));
         let text = label(pad.family, button);
-        let bw = glyph.map_or(cx.text_width(text) + 10.0, |(_, [gw, _])| gw * GLYPH_SCALE + 6.0);
+        let bw = glyph.map_or(cx.text_width(text) + 10.0, |(_, [gw, _])| {
+            gw * GLYPH_SCALE + 6.0
+        });
         if bx + bw > x + w {
             bx = x;
             y += row;
         }
-        let fill = if state.held(button) { theme::ACCENT_FILL } else { theme::RAISED };
+        let fill = if state.held(button) {
+            theme::ACCENT_FILL
+        } else {
+            theme::RAISED
+        };
         let cell = Rect::new(bx, y, bw, row - 4.0);
         cx.frame(cell, fill, theme::EDGE);
         match glyph {
@@ -346,7 +385,10 @@ fn details(
     }
     y += row + 6.0;
 
-    if pad.controls.intersects(Controls::GYRO.with(Controls::ACCEL)) {
+    if pad
+        .controls
+        .intersects(Controls::GYRO.with(Controls::ACCEL))
+    {
         let [gx, gy, gz] = state.gyro;
         let [ax, ay, az] = state.accel;
         let text = format!("gyro {gx:+.2} {gy:+.2} {gz:+.2}   accel {ax:+.1} {ay:+.1} {az:+.1}");
@@ -360,7 +402,11 @@ fn details(
     let mut test = |cx: &mut Cx, key: &'static str, enabled: bool| {
         let text = cx.t(key);
         let bw = cx.text_width(text) + 16.0;
-        let clicked = cx.button(Rect::new(bx, y, bw, BUTTON_H), text, Btn::NORMAL.enabled(enabled));
+        let clicked = cx.button(
+            Rect::new(bx, y, bw, BUTTON_H),
+            text,
+            Btn::NORMAL.enabled(enabled),
+        );
         bx += bw + 6.0;
         clicked
     };
@@ -369,7 +415,11 @@ fn details(
     if test(cx, "controllers.rumble", pad.caps.contains(Caps::RUMBLE)) {
         result = hub.rumble(pad.id, 0.8, 0.8, second);
     }
-    if test(cx, "controllers.trigger_rumble", pad.caps.contains(Caps::TRIGGER_RUMBLE)) {
+    if test(
+        cx,
+        "controllers.trigger_rumble",
+        pad.caps.contains(Caps::TRIGGER_RUMBLE),
+    ) {
         result = hub.trigger_rumble(pad.id, 0.8, 0.8, second);
     }
     if test(cx, "controllers.led", pad.caps.contains(Caps::RGB_LED)) {

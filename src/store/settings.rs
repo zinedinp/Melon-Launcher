@@ -1,7 +1,7 @@
 //! `launcher.json`: what the launcher remembers between runs.
 
-use melon_base::i18n::languages::Language;
 use melon_base::home;
+use melon_base::i18n::languages::Language;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -68,7 +68,12 @@ impl Settings {
     /// Base folder for extracted assets: the chosen one, else the personal folder, else the
     /// folder older versions extracted into next to the launcher.
     pub fn assets_dir(&self, main: &Path) -> PathBuf {
-        if let Some(path) = self.assets_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(path) = self
+            .assets_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             return PathBuf::from(path);
         }
         let personal = home::default_assets_dir();
@@ -100,8 +105,7 @@ impl Settings {
 
     pub fn set_assets_path(&mut self, home: &Path, path: &Path) {
         let path = home::assets_base_from_pick(path);
-        self.assets_dir = (path != home::default_assets_dir())
-            .then(|| path.display().to_string());
+        self.assets_dir = (path != home::default_assets_dir()).then(|| path.display().to_string());
         self.save(home);
     }
 

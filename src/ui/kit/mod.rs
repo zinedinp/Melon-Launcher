@@ -54,7 +54,6 @@ impl Input {
         self.scroll = 0.0;
         self.keys.clear();
     }
-
 }
 
 /// How a button looks.
@@ -169,7 +168,12 @@ pub struct Cx<'a, 'u> {
 }
 
 impl<'a, 'u> Cx<'a, 'u> {
-    pub fn new(ui: &'a mut Painter<'u>, tr: &'a Strings, input: &'a Input, popup: &'a mut Popup) -> Self {
+    pub fn new(
+        ui: &'a mut Painter<'u>,
+        tr: &'a Strings,
+        input: &'a Input,
+        popup: &'a mut Popup,
+    ) -> Self {
         popup.opened_now = false;
         Self {
             ui,
@@ -238,7 +242,8 @@ impl<'a, 'u> Cx<'a, 'u> {
 
     /// Secondary text, a notch smaller.
     pub fn small(&mut self, text: &str, x: f32, y: f32, color: Color) -> f32 {
-        self.ui.text_scaled(text, x.round(), y.round(), color, SMALL)
+        self.ui
+            .text_scaled(text, x.round(), y.round(), color, SMALL)
     }
 
     pub fn text_width(&self, text: &str) -> f32 {
@@ -279,7 +284,12 @@ impl<'a, 'u> Cx<'a, 'u> {
 
     pub fn centered(&mut self, text: &str, rect: Rect, color: Color) {
         let w = self.text_width(text);
-        self.text(text, rect.x + (rect.w - w) / 2.0, rect.y + (rect.h - GLYPH) / 2.0, color);
+        self.text(
+            text,
+            rect.x + (rect.w - w) / 2.0,
+            rect.y + (rect.h - GLYPH) / 2.0,
+            color,
+        );
     }
 
     pub fn icon(&mut self, icon: Icon, x: f32, y: f32, color: Color) {
@@ -306,7 +316,12 @@ impl<'a, 'u> Cx<'a, 'u> {
 
     pub fn icon_centered(&mut self, icon: Icon, rect: Rect, color: Color) {
         let (w, h) = icons::size(icon);
-        self.icon(icon, rect.x + (rect.w - w) / 2.0, rect.y + (rect.h - h) / 2.0, color);
+        self.icon(
+            icon,
+            rect.x + (rect.w - w) / 2.0,
+            rect.y + (rect.h - h) / 2.0,
+            color,
+        );
     }
 
     /// A texture over a rectangle.
@@ -337,7 +352,11 @@ impl<'a, 'u> Cx<'a, 'u> {
             (Look::Primary, _, true) => (theme::ACCENT_HOVER, theme::ACCENT, [1.0; 4]),
             (Look::Danger, _, false) => (theme::RAISED, theme::EDGE, theme::DANGER),
             (Look::Danger, _, true) => (theme::DANGER_HOVER, theme::DANGER, [1.0; 4]),
-            (Look::Ghost, _, false) => (theme::alpha(theme::RAISED, 0.0), theme::alpha(theme::EDGE, 0.0), theme::DIM),
+            (Look::Ghost, _, false) => (
+                theme::alpha(theme::RAISED, 0.0),
+                theme::alpha(theme::EDGE, 0.0),
+                theme::DIM,
+            ),
             (Look::Ghost, _, true) => (theme::HOVER, theme::EDGE, theme::TEXT),
             (Look::Normal, _, false) => (theme::RAISED, theme::EDGE, theme::TEXT),
             (Look::Normal, _, true) => (theme::HOVER, theme::FAINT, theme::TEXT),
@@ -349,14 +368,22 @@ impl<'a, 'u> Cx<'a, 'u> {
         };
         self.frame(rect, fill, edge);
         let icon_w = btn.icon.map_or(0.0, |icon| icons::size(icon).0);
-        let gap = if btn.icon.is_some() && !label.is_empty() { 4.0 } else { 0.0 };
+        let gap = if btn.icon.is_some() && !label.is_empty() {
+            4.0
+        } else {
+            0.0
+        };
         let full = label;
         let scale = if btn.small { SMALL } else { 1.0 };
         let label = self.fit(label, (rect.w - 6.0 - icon_w - gap) / scale);
         if label != full {
             self.tooltip(rect, full);
         }
-        let label_w = if label.is_empty() { 0.0 } else { self.text_width(&label) * scale };
+        let label_w = if label.is_empty() {
+            0.0
+        } else {
+            self.text_width(&label) * scale
+        };
         let mut x = rect.x + ((rect.w - icon_w - gap - label_w) / 2.0).floor();
         if let Some(icon) = btn.icon {
             let (_, h) = icons::size(icon);
@@ -365,7 +392,8 @@ impl<'a, 'u> Cx<'a, 'u> {
         }
         if !label.is_empty() {
             let y = rect.y + (rect.h - GLYPH * scale) / 2.0;
-            self.ui.text_scaled(&label, x.round(), y.round(), text, scale);
+            self.ui
+                .text_scaled(&label, x.round(), y.round(), text, scale);
         }
         btn.enabled && self.clicked(rect)
     }
@@ -383,7 +411,11 @@ impl<'a, 'u> Cx<'a, 'u> {
             (true, false) => (theme::FIELD, theme::DIM),
         };
         self.frame(track, fill, if hot { theme::FAINT } else { theme::EDGE });
-        let knob_x = if on { track.right() - 9.0 } else { track.x + 1.0 };
+        let knob_x = if on {
+            track.right() - 9.0
+        } else {
+            track.x + 1.0
+        };
         self.fill(Rect::new(knob_x, track.y + 1.0, 8.0, 8.0), knob);
         enabled && self.clicked(rect)
     }
@@ -391,8 +423,18 @@ impl<'a, 'u> Cx<'a, 'u> {
     /// A row with a label on the left and a switch on the right. True when flipped.
     pub fn toggle_row(&mut self, rect: Rect, label: &str, on: bool, enabled: bool) -> bool {
         let color = if enabled { theme::TEXT } else { theme::FAINT };
-        self.label(label, rect.x, rect.y + (rect.h - GLYPH) / 2.0, rect.w - 28.0, color);
-        self.toggle(Rect::new(rect.right() - 20.0, rect.y, 20.0, rect.h), on, enabled)
+        self.label(
+            label,
+            rect.x,
+            rect.y + (rect.h - GLYPH) / 2.0,
+            rect.w - 28.0,
+            color,
+        );
+        self.toggle(
+            Rect::new(rect.right() - 20.0, rect.y, 20.0, rect.h),
+            on,
+            enabled,
+        )
     }
 
     /// A dropdown showing `label`. Returns the index picked from `items`.
@@ -412,9 +454,19 @@ impl<'a, 'u> Cx<'a, 'u> {
         } else {
             theme::EDGE
         };
-        self.frame(rect, if enabled { theme::FIELD } else { theme::PANEL }, edge);
+        self.frame(
+            rect,
+            if enabled { theme::FIELD } else { theme::PANEL },
+            edge,
+        );
         let color = if enabled { theme::TEXT } else { theme::FAINT };
-        self.label(label, rect.x + 5.0, rect.y + (rect.h - GLYPH) / 2.0, rect.w - 20.0, color);
+        self.label(
+            label,
+            rect.x + 5.0,
+            rect.y + (rect.h - GLYPH) / 2.0,
+            rect.w - 20.0,
+            color,
+        );
         self.icon(
             icons::CHEVRON_DOWN,
             rect.right() - 12.0,
@@ -467,7 +519,12 @@ impl<'a, 'u> Cx<'a, 'u> {
         let title = title.to_uppercase();
         let w = self.small(&title, x, y, theme::DIM);
         self.fill(
-            Rect::new(x + w + 5.0, (y + 3.0).round(), (width - w - 5.0).max(0.0), 1.0),
+            Rect::new(
+                x + w + 5.0,
+                (y + 3.0).round(),
+                (width - w - 5.0).max(0.0),
+                1.0,
+            ),
             theme::EDGE,
         );
         y + 11.0
@@ -497,7 +554,11 @@ impl<'a, 'u> Cx<'a, 'u> {
         self.frame(
             Rect::new(rect.x - 1.0, rect.y - 1.0, rect.w + 2.0, rect.h + 2.0),
             theme::FIELD,
-            if edit.focused() { theme::ACCENT } else { theme::EDGE },
+            if edit.focused() {
+                theme::ACCENT
+            } else {
+                theme::EDGE
+            },
         );
         edit.draw(self.ui);
         event
@@ -563,7 +624,8 @@ impl<'a, 'u> Cx<'a, 'u> {
         let panel = Rect::new(x, y, w, h);
         let (mouse, click) = (self.input.mouse, self.input.click);
         let (items, current) = (open.items.clone(), open.current);
-        self.ui.fill(Rect::new(x + 2.0, y + 2.0, w, h), [0.0, 0.0, 0.0, 0.35]);
+        self.ui
+            .fill(Rect::new(x + 2.0, y + 2.0, w, h), [0.0, 0.0, 0.0, 0.35]);
         self.ui.panel(panel, theme::RAISED, theme::FAINT);
         let mut picked = None;
         for (i, item) in items.iter().enumerate() {
@@ -574,11 +636,17 @@ impl<'a, 'u> Cx<'a, 'u> {
                 self.cursor = CursorKind::Pointer;
             }
             if current == Some(i) {
-                self.ui.fill(Rect::new(row.x, row.y, 2.0, row.h), theme::ACCENT);
+                self.ui
+                    .fill(Rect::new(row.x, row.y, 2.0, row.h), theme::ACCENT);
             }
             let text = self.ui.ellipsize(item, row.w - 10.0);
-            let color = if current == Some(i) { theme::ACCENT } else { theme::TEXT };
-            self.ui.text(&text, row.x + 6.0, row.y + (POPUP_ROW - GLYPH) / 2.0, color);
+            let color = if current == Some(i) {
+                theme::ACCENT
+            } else {
+                theme::TEXT
+            };
+            self.ui
+                .text(&text, row.x + 6.0, row.y + (POPUP_ROW - GLYPH) / 2.0, color);
             if click.is_some_and(|(cx, cy)| row.contains(cx, cy)) {
                 picked = Some(i);
             }
@@ -618,7 +686,10 @@ impl Scroll {
         let bar_h = (rect.h * rect.h / content_h).max(12.0);
         let travel = rect.h - bar_h;
         let y = rect.y + travel * self.offset / (content_h - rect.h);
-        cx.fill(Rect::new(rect.right() - 2.0, y.round(), 2.0, bar_h.round()), theme::FAINT);
+        cx.fill(
+            Rect::new(rect.right() - 2.0, y.round(), 2.0, bar_h.round()),
+            theme::FAINT,
+        );
     }
 
     pub fn reset(&mut self) {
@@ -628,5 +699,10 @@ impl Scroll {
 
 /// Insets a rectangle on every side.
 pub fn inset(rect: Rect, by: f32) -> Rect {
-    Rect::new(rect.x + by, rect.y + by, (rect.w - 2.0 * by).max(0.0), (rect.h - 2.0 * by).max(0.0))
+    Rect::new(
+        rect.x + by,
+        rect.y + by,
+        (rect.w - 2.0 * by).max(0.0),
+        (rect.h - 2.0 * by).max(0.0),
+    )
 }

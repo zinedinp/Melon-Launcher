@@ -24,7 +24,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Saves, Kind::ResourcePacks, Kind::Mods, Kind::Plugins, Kind::ShaderPacks];
+    pub const ALL: [Kind; 5] = [
+        Kind::Saves,
+        Kind::ResourcePacks,
+        Kind::Mods,
+        Kind::Plugins,
+        Kind::ShaderPacks,
+    ];
 
     pub fn folder(self) -> &'static str {
         match self {
@@ -114,7 +120,10 @@ pub fn create(main: &Path, name: &str) -> Result<()> {
 pub fn rename(main: &Path, from: &str, to: &str) -> Result<()> {
     let to = to.trim();
     if from == GLOBAL {
-        return Err(Error::new(ErrorKind::PermissionDenied, "global cannot be renamed"));
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "global cannot be renamed",
+        ));
     }
     if from.eq_ignore_ascii_case(to) && from != to {
         // Only the case changes: Windows sees the same name, so go through a temporary one.
@@ -129,7 +138,10 @@ pub fn rename(main: &Path, from: &str, to: &str) -> Result<()> {
 /// Deletes the folder with everything in it. No instance may still use it.
 pub fn remove(main: &Path, name: &str) -> Result<()> {
     if name == GLOBAL {
-        return Err(Error::new(ErrorKind::PermissionDenied, "global cannot be deleted"));
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "global cannot be deleted",
+        ));
     }
     std::fs::remove_dir_all(dir(main, name))
 }
@@ -276,7 +288,13 @@ mod tests {
         std::fs::create_dir_all(&world).unwrap();
         std::fs::write(world.join("level.dat"), "x").unwrap();
         copy_into(&main, GLOBAL, &instance, Kind::Saves).unwrap();
-        assert!(instance.join("saves").join("World").join("level.dat").is_file());
+        assert!(
+            instance
+                .join("saves")
+                .join("World")
+                .join("level.dat")
+                .is_file()
+        );
         assert!(!is_link(&instance.join("saves")));
         let _ = std::fs::remove_dir_all(main);
     }
@@ -308,7 +326,10 @@ mod tests {
         create(&main, "Modded").unwrap();
         create(&main, "alpha").unwrap();
         assert_eq!(list(&main), ["global", "alpha", "Modded"]);
-        assert_eq!(create(&main, "modded").unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(
+            create(&main, "modded").unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
         assert!(rename(&main, GLOBAL, "x").is_err() && remove(&main, GLOBAL).is_err());
         rename(&main, "Modded", "modded").unwrap();
         assert_eq!(list(&main), ["global", "alpha", "modded"]);

@@ -58,7 +58,10 @@ fn children(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn name_of(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Versions an instance needs: pinned ones, and the newest for those that follow the latest.
@@ -69,7 +72,10 @@ fn used_versions(home: &Path, instances: &[Instance], latest: Option<&str>) -> V
         .filter_map(|i| i.version.clone())
         .filter(|v| v != LOCAL_VERSION)
         .collect();
-    if instances.iter().any(|i| !i.is_java() && i.version.is_none()) {
+    if instances
+        .iter()
+        .any(|i| !i.is_java() && i.version.is_none())
+    {
         used.extend(latest.map(String::from));
         used.extend(crate::cdn::installed_versions(home).into_iter().next());
     }
@@ -159,8 +165,8 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::scratch;
     use crate::store::instances::Engine;
+    use crate::store::scratch;
 
     #[test]
     fn only_versions_no_instance_uses_are_offered() {
@@ -173,8 +179,13 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "bin").unwrap();
         }
-        std::fs::write(crate::cdn::versions_dir(&home).join("0.7.6").join("melon.part"), "half")
-            .unwrap();
+        std::fs::write(
+            crate::cdn::versions_dir(&home)
+                .join("0.7.6")
+                .join("melon.part"),
+            "half",
+        )
+        .unwrap();
         let found = scan(&home, &Settings::default(), Some("0.7.6"));
         let unused: Vec<_> = found
             .iter()
@@ -183,7 +194,13 @@ mod tests {
             .collect();
         assert_eq!(unused, ["0.7.4"]);
         assert!(found.iter().any(|i| i.kind == Kind::Partial));
-        remove(found.iter().find(|i| i.kind == Kind::UnusedVersion).unwrap()).unwrap();
+        remove(
+            found
+                .iter()
+                .find(|i| i.kind == Kind::UnusedVersion)
+                .unwrap(),
+        )
+        .unwrap();
         assert!(!crate::cdn::is_installed(&home, "0.7.4"));
         let _ = std::fs::remove_dir_all(home);
     }

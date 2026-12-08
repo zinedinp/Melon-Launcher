@@ -49,7 +49,12 @@ impl Hit {
 
     /// The formats it is made for, as shown: "iris, optifine".
     pub fn loaders(&self) -> String {
-        let loaders: Vec<&str> = self.categories.iter().map(String::as_str).filter(|c| LOADERS.contains(c)).collect();
+        let loaders: Vec<&str> = self
+            .categories
+            .iter()
+            .map(String::as_str)
+            .filter(|c| LOADERS.contains(c))
+            .collect();
         loaders.join(", ")
     }
 }
@@ -90,7 +95,12 @@ pub struct Version {
 
 /// Shader packs matching `text`, sorted by `index`, from `offset`; with `game`, only those made
 /// for that Minecraft version.
-pub fn search(text: &str, index: &str, offset: usize, game: Option<&str>) -> Result<Results, String> {
+pub fn search(
+    text: &str,
+    index: &str,
+    offset: usize,
+    game: Option<&str>,
+) -> Result<Results, String> {
     let mut facets = vec![
         vec!["project_type:shader".to_owned()],
         LOADERS.iter().map(|l| format!("categories:{l}")).collect(),
@@ -102,14 +112,27 @@ pub fn search(text: &str, index: &str, offset: usize, game: Option<&str>) -> Res
     let (offset, limit) = (offset.to_string(), PAGE.to_string());
     get_json(
         &format!("{API}/search"),
-        &[("query", text), ("facets", &facets), ("index", index), ("offset", &offset), ("limit", &limit)],
+        &[
+            ("query", text),
+            ("facets", &facets),
+            ("index", index),
+            ("offset", &offset),
+            ("limit", &limit),
+        ],
     )
 }
 
 /// The newest version for `game` (else the newest at all) and its primary file.
 fn pick(versions: &[Version], game: &str) -> Option<(Version, File)> {
-    let version = versions.iter().find(|v| v.game_versions.iter().any(|g| g == game)).or(versions.first())?;
-    let file = version.files.iter().find(|f| f.primary).or(version.files.first())?;
+    let version = versions
+        .iter()
+        .find(|v| v.game_versions.iter().any(|g| g == game))
+        .or(versions.first())?;
+    let file = version
+        .files
+        .iter()
+        .find(|f| f.primary)
+        .or(version.files.first())?;
     Some((version.clone(), file.clone()))
 }
 
@@ -147,17 +170,22 @@ mod tests {
 
     #[test]
     fn a_search_answer_is_read() {
-        let results: Results = serde_json::from_str(include_str!("fixtures/modrinth_search.json")).unwrap();
+        let results: Results =
+            serde_json::from_str(include_str!("fixtures/modrinth_search.json")).unwrap();
         let hit = &results.hits[0];
         assert_eq!(hit.slug, "complementary-reimagined");
         assert_eq!(hit.loaders(), "iris, optifine");
-        assert_eq!(hit.page(), "https://modrinth.com/shader/complementary-reimagined");
+        assert_eq!(
+            hit.page(),
+            "https://modrinth.com/shader/complementary-reimagined"
+        );
         assert!(results.total_hits > 1);
     }
 
     #[test]
     fn the_version_for_the_game_and_its_primary_file_are_picked() {
-        let versions: Vec<Version> = serde_json::from_str(include_str!("fixtures/modrinth_versions.json")).unwrap();
+        let versions: Vec<Version> =
+            serde_json::from_str(include_str!("fixtures/modrinth_versions.json")).unwrap();
         let (version, file) = pick(&versions, "26.2").unwrap();
         assert_eq!(version.version_number, "r5.10.1");
         assert!(file.primary);

@@ -10,7 +10,6 @@ mod tabs;
 use super::kit::icons;
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, Rect, Scroll};
-use tabs::Segment;
 use super::shell::Shell;
 use super::textures::{self, Textures};
 use crate::content::hashes::{Hash, Hashes};
@@ -18,6 +17,7 @@ use crate::content::{Contents, Icon, Kind};
 use crate::web::Icons;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use tabs::Segment;
 
 /// How long a note under the tabs stays.
 const NOTE: Duration = Duration::from_secs(4);
@@ -120,10 +120,21 @@ impl ContentMenu {
 }
 
 /// An entry's or a hit's icon: a mod zip's `icon.png`, a cached web picture, else its initial.
-fn draw_icon(cx: &mut Cx, textures: &mut Textures, web: &mut Icons, icon: &Icon, name: &str, rect: Rect) {
+fn draw_icon(
+    cx: &mut Cx,
+    textures: &mut Textures,
+    web: &mut Icons,
+    icon: &Icon,
+    name: &str,
+    rect: Rect,
+) {
     let texture = match icon {
-        Icon::Zip(zip, name) => textures.get(&format!("mod:{}:{name}", zip.display()), || textures::png_in_zip(zip, name)),
-        Icon::Url(url) => web.file(url).and_then(|path| textures.get(&format!("web:{url}"), || textures::image_file(&path))),
+        Icon::Zip(zip, name) => textures.get(&format!("mod:{}:{name}", zip.display()), || {
+            textures::png_in_zip(zip, name)
+        }),
+        Icon::Url(url) => web
+            .file(url)
+            .and_then(|path| textures.get(&format!("web:{url}"), || textures::image_file(&path))),
         Icon::None => None,
     };
     match texture {
@@ -149,14 +160,21 @@ impl Shell {
             return;
         };
         let rust_missing = self.rust_missing();
-        let no_toolchain = rust_missing && matches!(self.rust.get(), Some(crate::toolchain::Rust::NoToolchain));
+        let no_toolchain =
+            rust_missing && matches!(self.rust.get(), Some(crate::toolchain::Rust::NoToolchain));
         let title = cx.tf("content.title", &[&instance.name]);
         let body = self.sheet(cx, sheet, &title);
         let info = Instance {
             name: instance.name.clone(),
             game: match instance.is_java() {
-                true => instance.java_version.clone().unwrap_or_else(|| melon_base::home::VERSION.to_owned()),
-                false => instance.version.clone().unwrap_or_else(|| "latest".to_owned()),
+                true => instance
+                    .java_version
+                    .clone()
+                    .unwrap_or_else(|| melon_base::home::VERSION.to_owned()),
+                false => instance
+                    .version
+                    .clone()
+                    .unwrap_or_else(|| "latest".to_owned()),
             },
             engine: if instance.is_java() { "java" } else { "melon" }.to_owned(),
             home: self.home.clone(),
@@ -172,7 +190,11 @@ impl Shell {
         let side = 2.0 * BUTTON_H + 10.0;
         let kinds: Vec<Segment> = Kind::ALL
             .into_iter()
-            .map(|kind| Segment { label: cx.t(kind_key(kind)), count: Some(menu.count(kind)), selected: menu.kind == kind })
+            .map(|kind| Segment {
+                label: cx.t(kind_key(kind)),
+                count: Some(menu.count(kind)),
+                selected: menu.kind == kind,
+            })
             .collect();
         let row = Rect::new(x + side, y, right - x - 2.0 * side, tabs::KIND_H);
         if let Some(i) = tabs::kind_bar(cx, row, &kinds) {
@@ -201,13 +223,23 @@ impl Shell {
         cx.tooltip(reload, cx.t("content.reload"));
 
         y += tabs::KIND_H + 6.0;
-        let mut views = vec![(View::Installed, "content.installed"), (View::Browse, "content.browse")];
+        let mut views = vec![
+            (View::Installed, "content.installed"),
+            (View::Browse, "content.browse"),
+        ];
         if menu.kind == Kind::Mods {
             views.push((View::Export, "content.export"));
         }
-        let segments: Vec<Segment> =
-            views.iter().map(|(view, key)| Segment { label: cx.t(key), count: None, selected: menu.view == *view }).collect();
-        let (picked, start) = tabs::view_bar(cx, Rect::new(x, y, right - x, tabs::VIEW_H), &segments);
+        let segments: Vec<Segment> = views
+            .iter()
+            .map(|(view, key)| Segment {
+                label: cx.t(key),
+                count: None,
+                selected: menu.view == *view,
+            })
+            .collect();
+        let (picked, start) =
+            tabs::view_bar(cx, Rect::new(x, y, right - x, tabs::VIEW_H), &segments);
         if let Some(i) = picked {
             menu.view = views[i].0;
             menu.page = None;
@@ -252,12 +284,31 @@ impl Shell {
 
 /// The warning that source-code mods need Rust. True when its guide button was pressed.
 fn rust_strip(cx: &mut Cx, strip: Rect, no_toolchain: bool) -> bool {
-    cx.frame(strip, theme::alpha(theme::WARN, 0.08), theme::alpha(theme::WARN, 0.5));
+    cx.frame(
+        strip,
+        theme::alpha(theme::WARN, 0.08),
+        theme::alpha(theme::WARN, 0.5),
+    );
     let guide_w = 76.0;
     let text_w = strip.w - guide_w - 14.0;
-    cx.small_label(cx.t("content.rust_needed"), strip.x + 6.0, strip.y + 6.0, text_w, theme::WARN);
-    let why = if no_toolchain { "content.rust_no_toolchain" } else { "content.rust_missing" };
+    cx.small_label(
+        cx.t("content.rust_needed"),
+        strip.x + 6.0,
+        strip.y + 6.0,
+        text_w,
+        theme::WARN,
+    );
+    let why = if no_toolchain {
+        "content.rust_no_toolchain"
+    } else {
+        "content.rust_missing"
+    };
     cx.small_label(cx.t(why), strip.x + 6.0, strip.y + 16.0, text_w, theme::DIM);
-    let guide = Rect::new(strip.right() - guide_w - 5.0, strip.y + 5.0, guide_w, BUTTON_H);
+    let guide = Rect::new(
+        strip.right() - guide_w - 5.0,
+        strip.y + 5.0,
+        guide_w,
+        BUTTON_H,
+    );
     cx.button(guide, cx.t("content.rust_guide"), Btn::NORMAL.small())
 }

@@ -51,16 +51,31 @@ fn get_bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
         .build()
         .call()
         .map_err(|e| e.to_string())?;
-    response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| e.to_string())
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(|e| e.to_string())
 }
 
 /// Downloads `url` to `dest`; with `sha512`, the file has to have that hash.
-pub fn download(url: &str, dest: &Path, sha512: Option<&str>, progress: &dyn Fn(Progress)) -> Result<(), String> {
+pub fn download(
+    url: &str,
+    dest: &Path,
+    sha512: Option<&str>,
+    progress: &dyn Fn(Progress),
+) -> Result<(), String> {
     cdn::download_checked::<sha2::Sha512>(url, UA, dest, sha512, progress)
 }
 
 /// Downloads `url` to `dest`, which has to have the SHA-256 `sha256`.
-pub fn download_sha256(url: &str, dest: &Path, sha256: &str, progress: &dyn Fn(Progress)) -> Result<(), String> {
+pub fn download_sha256(
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    progress: &dyn Fn(Progress),
+) -> Result<(), String> {
     cdn::download_checked::<sha2::Sha256>(url, UA, dest, Some(sha256), progress)
 }
 
@@ -75,7 +90,11 @@ pub fn safe_file_name(name: &str) -> String {
         })
         .collect();
     let safe = safe.trim().trim_matches('.').to_owned();
-    if safe.is_empty() { "download".to_owned() } else { safe }
+    if safe.is_empty() {
+        "download".to_owned()
+    } else {
+        safe
+    }
 }
 
 /// Work on another thread whose answer the window picks up.
@@ -86,7 +105,9 @@ pub struct Job<T> {
 }
 
 impl<T: Send + 'static> Job<T> {
-    pub fn spawn(work: impl FnOnce(&dyn Fn(Progress)) -> Result<T, String> + Send + 'static) -> Self {
+    pub fn spawn(
+        work: impl FnOnce(&dyn Fn(Progress)) -> Result<T, String> + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let progress = Arc::new(Mutex::new(None));
         let shared = Arc::clone(&progress);
@@ -134,7 +155,8 @@ impl Icons {
     }
 
     fn path(&self, url: &str) -> PathBuf {
-        self.dir.join(cdn::hex(&sha2::Sha256::digest(url.as_bytes())[..16]))
+        self.dir
+            .join(cdn::hex(&sha2::Sha256::digest(url.as_bytes())[..16]))
     }
 
     /// The cached file of `url`; starts fetching it the first time it is missing.

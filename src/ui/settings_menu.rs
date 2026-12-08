@@ -1,22 +1,22 @@
 //! The launcher's settings: language, Java, folders, assets, shared folders, cleaning up,
 //! controllers.
 
+use super::controllers::{self, PadTest};
+use super::jar::JarSource;
+use super::kit::Rect;
+use super::kit::TextField;
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, GAP, Scroll};
+use super::picker::Pick;
 use super::shell::{Action, Purpose, Shell, Status, update_launcher};
 use crate::catalog;
 use crate::cdn;
-use crate::self_update;
 use crate::lang::LANGUAGES;
 use crate::play::Install;
+use crate::self_update;
 use crate::store::cleanup::{self, Item};
-use crate::store::shared;
 use crate::store::settings::Settings;
-use super::jar::JarSource;
-use super::picker::Pick;
-use super::kit::Rect;
-use super::kit::TextField;
-use super::controllers::{self, PadTest};
+use crate::store::shared;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
@@ -140,8 +140,18 @@ fn kind_key(kind: cleanup::Kind) -> &'static str {
 /// A row with a label, a path and an Open button. Returns the y below it.
 fn folder_row(cx: &mut Cx, x: f32, y: f32, w: f32, label: &str, path: &Path) -> f32 {
     cx.label(label, x, y + 2.0, w - 70.0, theme::TEXT);
-    cx.small_label(&path.display().to_string(), x, y + 13.0, w - 70.0, theme::DIM);
-    if cx.button(Rect::new(x + w - 60.0, y + 2.0, 60.0, BUTTON_H), cx.t("common.open"), Btn::NORMAL) {
+    cx.small_label(
+        &path.display().to_string(),
+        x,
+        y + 13.0,
+        w - 70.0,
+        theme::DIM,
+    );
+    if cx.button(
+        Rect::new(x + w - 60.0, y + 2.0, 60.0, BUTTON_H),
+        cx.t("common.open"),
+        Btn::NORMAL,
+    ) {
         let _ = std::fs::create_dir_all(path);
         melon_base::platform::open_dir(path);
     }
@@ -149,12 +159,23 @@ fn folder_row(cx: &mut Cx, x: f32, y: f32, w: f32, label: &str, path: &Path) -> 
 }
 
 impl Shell {
-    pub(super) fn settings_page(&mut self, cx: &mut Cx, sheet: Rect, status: &Status, out: &mut Vec<Action>) {
+    pub(super) fn settings_page(
+        &mut self,
+        cx: &mut Cx,
+        sheet: Rect,
+        status: &Status,
+        out: &mut Vec<Action>,
+    ) {
         let body = self.sheet(cx, sheet, cx.t("settings.title"));
         self.settings_menu.poll();
         cx.fill(Rect::new(body.x + TAB_W, body.y, 1.0, body.h), theme::EDGE);
         for (i, (tab, key)) in TABS.iter().enumerate() {
-            let rect = Rect::new(body.x + 6.0, body.y + 8.0 + i as f32 * 20.0, TAB_W - 12.0, 18.0);
+            let rect = Rect::new(
+                body.x + 6.0,
+                body.y + 8.0 + i as f32 * 20.0,
+                TAB_W - 12.0,
+                18.0,
+            );
             let selected = self.settings_menu.tab == *tab;
             if cx.button(rect, cx.t(key), Btn::GHOST.selected(selected)) {
                 self.settings_menu.tab = *tab;
@@ -163,7 +184,12 @@ impl Shell {
         if self.settings_menu.tab != Tab::Controllers {
             self.settings_menu.release_pads();
         }
-        let page = Rect::new(body.x + TAB_W + 12.0, body.y + 10.0, body.w - TAB_W - 24.0, body.h - 18.0);
+        let page = Rect::new(
+            body.x + TAB_W + 12.0,
+            body.y + 10.0,
+            body.w - TAB_W - 24.0,
+            body.h - 18.0,
+        );
         match self.settings_menu.tab {
             Tab::General => self.settings_general(cx, page, out),
             Tab::Java => self.settings_java(cx, page),
@@ -191,7 +217,9 @@ impl Shell {
         }
         let home = self.home.clone();
         self.settings.set_assets_path(&home, path);
-        self.settings_menu.assets_path.set_value(&self.settings.assets_dir(&home).display().to_string());
+        self.settings_menu
+            .assets_path
+            .set_value(&self.settings.assets_dir(&home).display().to_string());
         self.recheck();
     }
 
@@ -207,9 +235,18 @@ impl Shell {
         let mut y = cx.section(cx.t("settings.language"), x, page.y, w);
         let current = LANGUAGES.iter().position(|l| *l == cx.tr.language());
         let label = current.map_or("", |i| LANGUAGES[i].name());
-        let picked = cx.dropdown("language", Rect::new(x, y, 160.0, 16.0), label, true, move || {
-            (LANGUAGES.iter().map(|l| l.name().to_owned()).collect(), current)
-        });
+        let picked = cx.dropdown(
+            "language",
+            Rect::new(x, y, 160.0, 16.0),
+            label,
+            true,
+            move || {
+                (
+                    LANGUAGES.iter().map(|l| l.name().to_owned()).collect(),
+                    current,
+                )
+            },
+        );
         if let Some(index) = picked.filter(|i| Some(*i) != current) {
             self.settings.language = Some(LANGUAGES[index].code().to_owned());
             self.save_settings();
@@ -219,15 +256,31 @@ impl Shell {
 
         y = cx.section(cx.t("settings.while_playing"), x, y, w);
         let row = Rect::new(x, y, w, ROW);
-        if cx.toggle_row(row, cx.t("settings.keep_open"), self.settings.keep_open, true) {
+        if cx.toggle_row(
+            row,
+            cx.t("settings.keep_open"),
+            self.settings.keep_open,
+            true,
+        ) {
             self.settings.keep_open = !self.settings.keep_open;
             self.save_settings();
         }
         y += ROW - 6.0;
-        y += cx.paragraph(cx.t("settings.keep_open_note"), x, y + 2.0, w - 30.0, theme::DIM) + 8.0;
+        y += cx.paragraph(
+            cx.t("settings.keep_open_note"),
+            x,
+            y + 2.0,
+            w - 30.0,
+            theme::DIM,
+        ) + 8.0;
         let row = Rect::new(x, y, w, ROW);
         let reopen = !self.settings.exit_after_game;
-        if cx.toggle_row(row, cx.t("settings.reopen"), reopen, !self.settings.keep_open) {
+        if cx.toggle_row(
+            row,
+            cx.t("settings.reopen"),
+            reopen,
+            !self.settings.keep_open,
+        ) {
             self.settings.exit_after_game = reopen;
             self.save_settings();
         }
@@ -237,12 +290,24 @@ impl Shell {
         let update = catalog::launcher_update();
         let (text, color) = match &update {
             Some(version) => (cx.tf("info.launcher_update", &[version]), theme::ACCENT),
-            None => (cx.tf("info.version", &[env!("CARGO_PKG_VERSION")]), theme::DIM),
+            None => (
+                cx.tf("info.version", &[env!("CARGO_PKG_VERSION")]),
+                theme::DIM,
+            ),
         };
         cx.label(&text, x, y + 2.0, w, color);
         if update.is_some() {
-            let key = if self_update::binary().is_some() { "settings.update_now" } else { "settings.update_page" };
-            let button = Rect::new(x, y + 16.0, (cx.text_width(cx.t(key)) + 16.0).min(w), BUTTON_H);
+            let key = if self_update::binary().is_some() {
+                "settings.update_now"
+            } else {
+                "settings.update_page"
+            };
+            let button = Rect::new(
+                x,
+                y + 16.0,
+                (cx.text_width(cx.t(key)) + 16.0).min(w),
+                BUTTON_H,
+            );
             if cx.button(button, cx.t(key), Btn::PRIMARY) {
                 update_launcher(out);
             }
@@ -255,7 +320,10 @@ impl Shell {
         let runtimes = self.javas().to_vec();
         let current = match self.settings.java_path.as_deref() {
             None => Some(0),
-            Some(path) => runtimes.iter().position(|r| r.path.to_string_lossy() == path).map(|i| i + 1),
+            Some(path) => runtimes
+                .iter()
+                .position(|r| r.path.to_string_lossy() == path)
+                .map(|i| i + 1),
         };
         let label = match (self.settings.java_path.as_deref(), current) {
             (None, _) => cx.t("java.auto").to_owned(),
@@ -264,18 +332,28 @@ impl Shell {
         };
         let (auto, browse) = (cx.t("java.auto").to_owned(), cx.t("java.browse").to_owned());
         let labels: Vec<String> = runtimes.iter().map(|r| r.label()).collect();
-        let picked = cx.dropdown("settings-java", Rect::new(x, y, w, 16.0), &label, true, move || {
-            let mut items = vec![auto];
-            items.extend(labels);
-            items.push(browse);
-            (items, current)
-        });
+        let picked = cx.dropdown(
+            "settings-java",
+            Rect::new(x, y, w, 16.0),
+            &label,
+            true,
+            move || {
+                let mut items = vec![auto];
+                items.extend(labels);
+                items.push(browse);
+                (items, current)
+            },
+        );
         if let Some(index) = picked {
             let path = match index {
                 0 => Some(None),
                 i if i <= runtimes.len() => Some(Some(runtimes[i - 1].path.display().to_string())),
                 _ => {
-                    self.picker.file(Pick::DefaultJava, cx.t("java.browse"), if cfg!(windows) { "exe" } else { "*" });
+                    self.picker.file(
+                        Pick::DefaultJava,
+                        cx.t("java.browse"),
+                        if cfg!(windows) { "exe" } else { "*" },
+                    );
                     None
                 }
             };
@@ -288,7 +366,11 @@ impl Shell {
         y += 20.0;
         let found = cx.tf("java.found", &[&runtimes.len().to_string()]);
         cx.small_label(&found, x, y + 5.0, w - 150.0, theme::DIM);
-        if cx.button(Rect::new(x + w - 70.0, y, 70.0, BUTTON_H), cx.t("java.rescan"), Btn::NORMAL) {
+        if cx.button(
+            Rect::new(x + w - 70.0, y, 70.0, BUTTON_H),
+            cx.t("java.rescan"),
+            Btn::NORMAL,
+        ) {
             self.rescan_javas();
         }
         // TODO: download a Mojang Java runtime and the vanilla libraries.
@@ -301,8 +383,17 @@ impl Shell {
         let memory = self.settings.memory_mb();
         let label = cx.tf("java.memory", &[&memory.to_string()]);
         let current = MEMORY_STEPS.iter().position(|s| *s == memory);
-        let steps: Vec<String> = MEMORY_STEPS.iter().map(|mb| cx.tf("java.memory", &[&mb.to_string()])).collect();
-        let picked = cx.dropdown("settings-memory", Rect::new(x, y, 160.0, 16.0), &label, true, move || (steps, current));
+        let steps: Vec<String> = MEMORY_STEPS
+            .iter()
+            .map(|mb| cx.tf("java.memory", &[&mb.to_string()]))
+            .collect();
+        let picked = cx.dropdown(
+            "settings-memory",
+            Rect::new(x, y, 160.0, 16.0),
+            &label,
+            true,
+            move || (steps, current),
+        );
         if let Some(index) = picked {
             self.settings.java_memory_mb = Some(MEMORY_STEPS[index]);
             self.save_settings();
@@ -311,7 +402,10 @@ impl Shell {
 
         y = cx.section(cx.t("settings.jvm_args"), x, y, w);
         let mut edit = std::mem::replace(&mut self.settings_menu.jvm_args, TextField::new(""));
-        if cx.field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0, 16.0)).changed {
+        if cx
+            .field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0, 16.0))
+            .changed
+        {
             let value = edit.value();
             self.settings.jvm_args = Some(value.trim().to_owned()).filter(|v| !v.is_empty());
             self.save_settings();
@@ -325,10 +419,31 @@ impl Shell {
         let mut y = cx.section(cx.t("settings.folders"), x, page.y, w);
         let home = self.home.clone();
         y = folder_row(cx, x, y, w, cx.t("folders.melon"), &home);
-        y = folder_row(cx, x, y, w, cx.t("folders.instances"), &home.join("instances"));
-        y = folder_row(cx, x, y, w, cx.t("folders.versions"), &cdn::versions_dir(&home));
+        y = folder_row(
+            cx,
+            x,
+            y,
+            w,
+            cx.t("folders.instances"),
+            &home.join("instances"),
+        );
+        y = folder_row(
+            cx,
+            x,
+            y,
+            w,
+            cx.t("folders.versions"),
+            &cdn::versions_dir(&home),
+        );
         y = folder_row(cx, x, y, w, cx.t("folders.shared"), &shared::root(&home));
-        folder_row(cx, x, y, w, cx.t("folders.assets"), &self.settings.assets_dir(&home));
+        folder_row(
+            cx,
+            x,
+            y,
+            w,
+            cx.t("folders.assets"),
+            &self.settings.assets_dir(&home),
+        );
     }
 
     fn settings_assets(&mut self, cx: &mut Cx, page: Rect, status: &Status, out: &mut Vec<Action>) {
@@ -342,34 +457,68 @@ impl Shell {
             (true, true) => ("assets.stale", theme::WARN),
             (true, false) => ("assets.ready", theme::ACCENT),
         };
-        cx.label(&cx.tf(key, &[melon_base::home::VERSION]), x, y + 1.0, w, color);
+        cx.label(
+            &cx.tf(key, &[melon_base::home::VERSION]),
+            x,
+            y + 1.0,
+            w,
+            color,
+        );
         y += 16.0;
 
         y = cx.section(cx.t("assets.source"), x, y, w);
         let missing = cx.t("assets.no_jar");
         y = self.settings_menu.jar.draw(cx, x, y, w, missing);
         let can_extract = !status.busy && !self.settings_menu.jar.rejected();
-        let extract_key = if self.disk.assets_ready { "assets.extract_again" } else { "assets.extract" };
-        if cx.button(Rect::new(x, y, 130.0, BUTTON_H), cx.t(extract_key), Btn::PRIMARY.enabled(can_extract)) {
+        let extract_key = if self.disk.assets_ready {
+            "assets.extract_again"
+        } else {
+            "assets.extract"
+        };
+        if cx.button(
+            Rect::new(x, y, 130.0, BUTTON_H),
+            cx.t(extract_key),
+            Btn::PRIMARY.enabled(can_extract),
+        ) {
             let install = Install {
                 assets: true,
                 version: None,
             };
-            out.push(Action::Install(install, self.settings_menu.jar.found.clone()));
+            out.push(Action::Install(
+                install,
+                self.settings_menu.jar.found.clone(),
+            ));
         }
-        if cx.button(Rect::new(x + 130.0 + GAP, y, 100.0, BUTTON_H), cx.t("assets.choose"), Btn::NORMAL.enabled(!status.busy)) {
-            self.picker.file(Pick::AssetsJar, cx.t("assets.choose"), "jar");
+        if cx.button(
+            Rect::new(x + 130.0 + GAP, y, 100.0, BUTTON_H),
+            cx.t("assets.choose"),
+            Btn::NORMAL.enabled(!status.busy),
+        ) {
+            self.picker
+                .file(Pick::AssetsJar, cx.t("assets.choose"), "jar");
         }
         y += BUTTON_H + 12.0;
 
         y = cx.section(cx.t("folders.assets"), x, y, w);
         let mut edit = std::mem::replace(&mut self.settings_menu.assets_path, TextField::new(""));
-        let event = cx.field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0 - 2.0 * (60.0 + GAP), 16.0));
+        let event = cx.field(
+            &mut edit,
+            Rect::new(x + 1.0, y + 1.0, w - 2.0 - 2.0 * (60.0 + GAP), 16.0),
+        );
         let chosen = event.submitted.then(|| PathBuf::from(edit.value().trim()));
-        if cx.button(Rect::new(x + w - 120.0 - GAP, y, 60.0, BUTTON_H), cx.t("common.browse"), Btn::NORMAL) {
-            self.picker.folder(Pick::AssetsFolder, cx.t("folders.assets"));
+        if cx.button(
+            Rect::new(x + w - 120.0 - GAP, y, 60.0, BUTTON_H),
+            cx.t("common.browse"),
+            Btn::NORMAL,
+        ) {
+            self.picker
+                .folder(Pick::AssetsFolder, cx.t("folders.assets"));
         }
-        if cx.button(Rect::new(x + w - 60.0, y, 60.0, BUTTON_H), cx.t("common.open"), Btn::NORMAL) {
+        if cx.button(
+            Rect::new(x + w - 60.0, y, 60.0, BUTTON_H),
+            cx.t("common.open"),
+            Btn::NORMAL,
+        ) {
             melon_base::platform::open_dir(&self.settings.assets_dir(&home));
         }
         self.settings_menu.assets_path = edit;
@@ -384,18 +533,31 @@ impl Shell {
         let mut y = cx.section(cx.t("settings.shared"), x, page.y, w);
         y += cx.paragraph(cx.t("shared.note"), x, y, w, theme::DIM) + 8.0;
         let free = !status.busy && status.running.is_none();
-        if cx.button(Rect::new(x, y, 150.0, BUTTON_H), cx.t("shared.new"), Btn::PRIMARY.enabled(free)) {
+        if cx.button(
+            Rect::new(x, y, 150.0, BUTTON_H),
+            cx.t("shared.new"),
+            Btn::PRIMARY.enabled(free),
+        ) {
             self.open_prompt(cx, Purpose::NewShared, "");
         }
         let root = shared::root(&self.home);
-        if cx.button(Rect::new(x + w - 90.0, y, 90.0, BUTTON_H), cx.t("shared.open_all"), Btn::NORMAL) {
+        if cx.button(
+            Rect::new(x + w - 90.0, y, 90.0, BUTTON_H),
+            cx.t("shared.open_all"),
+            Btn::NORMAL,
+        ) {
             let _ = std::fs::create_dir_all(&root);
             melon_base::platform::open_dir(&root);
         }
         y += BUTTON_H + 8.0;
 
         let sets = self.disk.shared.clone();
-        let list = Rect::new(x, y, w, (sets.len() as f32 * SHARED_ROW + 2.0).min(page.bottom() - y));
+        let list = Rect::new(
+            x,
+            y,
+            w,
+            (sets.len() as f32 * SHARED_ROW + 2.0).min(page.bottom() - y),
+        );
         cx.frame(list, theme::FIELD, theme::EDGE);
         let inner = super::kit::inset(list, 1.0);
         let content_h = sets.len() as f32 * SHARED_ROW;
@@ -403,36 +565,72 @@ impl Shell {
         let top = scroll.begin(cx, inner, content_h);
         let mut removed = None;
         for (i, name) in sets.iter().enumerate() {
-            let row = Rect::new(inner.x, top + i as f32 * SHARED_ROW, inner.w - 3.0, SHARED_ROW);
+            let row = Rect::new(
+                inner.x,
+                top + i as f32 * SHARED_ROW,
+                inner.w - 3.0,
+                SHARED_ROW,
+            );
             if i > 0 {
                 cx.fill(Rect::new(row.x, row.y, row.w, 1.0), theme::EDGE);
             }
-            let users = self.instances.iter().filter(|instance| instance.shared_folder == *name).count();
+            let users = self
+                .instances
+                .iter()
+                .filter(|instance| instance.shared_folder == *name)
+                .count();
             let global = name == shared::GLOBAL;
             let buttons_w = 3.0 * 56.0 + 2.0 * 4.0;
             let text_w = row.w - buttons_w - 14.0;
-            cx.label(name, row.x + 6.0, row.y + 4.0, text_w, if global { theme::ACCENT } else { theme::TEXT });
+            cx.label(
+                name,
+                row.x + 6.0,
+                row.y + 4.0,
+                text_w,
+                if global { theme::ACCENT } else { theme::TEXT },
+            );
             let mut detail = cx.tf("shared.used_by", &[&users.to_string()]);
-            if shared::dir(&self.home, name).join(shared::OPTIONS).is_file() {
+            if shared::dir(&self.home, name)
+                .join(shared::OPTIONS)
+                .is_file()
+            {
                 detail.push_str(cx.t("shared.has_options"));
             }
             cx.small_label(&detail, row.x + 6.0, row.y + 15.0, text_w, theme::DIM);
 
-            let button = |n: f32| Rect::new(row.right() - 4.0 - (3.0 - n) * 56.0 - (2.0 - n) * 4.0, row.y + 4.0, 56.0, BUTTON_H);
+            let button = |n: f32| {
+                Rect::new(
+                    row.right() - 4.0 - (3.0 - n) * 56.0 - (2.0 - n) * 4.0,
+                    row.y + 4.0,
+                    56.0,
+                    BUTTON_H,
+                )
+            };
             if cx.button(button(0.0), cx.t("common.open"), Btn::NORMAL.small()) {
                 let path = shared::dir(&self.home, name);
                 let _ = std::fs::create_dir_all(&path);
                 melon_base::platform::open_dir(&path);
             }
             let rename = button(1.0);
-            if cx.button(rename, cx.t("manage.rename"), Btn::NORMAL.small().enabled(free && !global)) {
+            if cx.button(
+                rename,
+                cx.t("manage.rename"),
+                Btn::NORMAL.small().enabled(free && !global),
+            ) {
                 self.open_prompt(cx, Purpose::RenameShared, name);
             }
             let delete = button(2.0);
             let what = format!("shared:{name}");
-            let label = if self.confirming(&what) { "manage.delete_sure" } else { "manage.delete" };
-            if cx.button(delete, cx.t(label), Btn::DANGER.small().enabled(free && !global && users == 0))
-                && self.confirmed(&what)
+            let label = if self.confirming(&what) {
+                "manage.delete_sure"
+            } else {
+                "manage.delete"
+            };
+            if cx.button(
+                delete,
+                cx.t(label),
+                Btn::DANGER.small().enabled(free && !global && users == 0),
+            ) && self.confirmed(&what)
             {
                 removed = Some(name.clone());
             }
@@ -459,9 +657,18 @@ impl Shell {
         let mut y = cx.section(cx.t("settings.cleanup"), x, page.y, w);
         y += cx.paragraph(cx.t("cleanup.note"), x, y, w, theme::DIM) + 6.0;
         let scanning = self.settings_menu.scan_rx.is_some();
-        let scan_key = if scanning { "cleanup.scanning" } else { "cleanup.scan" };
-        if cx.button(Rect::new(x, y, 150.0, BUTTON_H), cx.t(scan_key), Btn::NORMAL.enabled(!scanning && !status.busy)) {
-            self.settings_menu.start_scan(self.home.clone(), self.settings.clone());
+        let scan_key = if scanning {
+            "cleanup.scanning"
+        } else {
+            "cleanup.scan"
+        };
+        if cx.button(
+            Rect::new(x, y, 150.0, BUTTON_H),
+            cx.t(scan_key),
+            Btn::NORMAL.enabled(!scanning && !status.busy),
+        ) {
+            self.settings_menu
+                .start_scan(self.home.clone(), self.settings.clone());
         }
         let Some(items) = self.settings_menu.found_items.clone() else {
             return;
@@ -475,7 +682,9 @@ impl Shell {
                 cx.tf("cleanup.delete_all", &[&cleanup::human_size(total)])
             };
             let all = Rect::new(x + w - 170.0, y, 170.0, BUTTON_H);
-            if cx.button(all, &label, Btn::DANGER.enabled(!blocked)) && self.confirmed("cleanup:all") {
+            if cx.button(all, &label, Btn::DANGER.enabled(!blocked))
+                && self.confirmed("cleanup:all")
+            {
                 for item in &items {
                     let removed = cleanup::remove(item);
                     self.report(removed);
@@ -504,7 +713,13 @@ impl Shell {
                 false => format!("{}: {}", cx.t(kind_key(item.kind)), item.label),
             };
             cx.label(&title, row.x + 6.0, row.y + 3.0, row.w - 140.0, theme::TEXT);
-            cx.small_label(&item.path.display().to_string(), row.x + 6.0, row.y + 14.0, row.w - 140.0, theme::FAINT);
+            cx.small_label(
+                &item.path.display().to_string(),
+                row.x + 6.0,
+                row.y + 14.0,
+                row.w - 140.0,
+                theme::FAINT,
+            );
             let size = cleanup::human_size(item.bytes);
             let size_w = cx.text_width(&size);
             cx.text(&size, row.right() - 66.0 - size_w, row.y + 8.0, theme::DIM);
@@ -529,23 +744,49 @@ impl Shell {
     fn settings_advanced(&mut self, cx: &mut Cx, page: Rect) {
         let (x, w) = (page.x, page.w.min(320.0));
         let mut y = cx.section(cx.t("settings.advanced"), x, page.y, w);
-        if cx.toggle_row(Rect::new(x, y, w, ROW), cx.t("advanced.validation"), self.settings.validation, true) {
+        if cx.toggle_row(
+            Rect::new(x, y, w, ROW),
+            cx.t("advanced.validation"),
+            self.settings.validation,
+            true,
+        ) {
             self.settings.validation = !self.settings.validation;
             self.save_settings();
         }
         y += ROW - 6.0;
-        y += cx.paragraph(cx.t("advanced.validation_note"), x, y + 2.0, w - 30.0, theme::DIM) + 8.0;
-        if cx.toggle_row(Rect::new(x, y, w, ROW), cx.t("advanced.probe"), self.settings.probe, true) {
+        y += cx.paragraph(
+            cx.t("advanced.validation_note"),
+            x,
+            y + 2.0,
+            w - 30.0,
+            theme::DIM,
+        ) + 8.0;
+        if cx.toggle_row(
+            Rect::new(x, y, w, ROW),
+            cx.t("advanced.probe"),
+            self.settings.probe,
+            true,
+        ) {
             self.settings.probe = !self.settings.probe;
             self.save_settings();
         }
         y += ROW - 6.0;
-        y += cx.paragraph(cx.t("advanced.probe_note"), x, y + 2.0, w - 30.0, theme::DIM) + 12.0;
+        y += cx.paragraph(
+            cx.t("advanced.probe_note"),
+            x,
+            y + 2.0,
+            w - 30.0,
+            theme::DIM,
+        ) + 12.0;
 
         y = cx.section(cx.t("advanced.cdn"), x, y, w);
         let mut edit = std::mem::replace(&mut self.settings_menu.cdn_origin, TextField::new(""));
-        if cx.field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0, 16.0)).changed {
-            self.settings.cdn_origin = Some(edit.value().trim().to_owned()).filter(|v| !v.is_empty());
+        if cx
+            .field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0, 16.0))
+            .changed
+        {
+            self.settings.cdn_origin =
+                Some(edit.value().trim().to_owned()).filter(|v| !v.is_empty());
             self.save_settings();
         }
         self.settings_menu.cdn_origin = edit;
@@ -553,7 +794,10 @@ impl Shell {
         cx.label(cx.t("advanced.cdn_key"), x, y, w, theme::TEXT);
         y += 14.0;
         let mut edit = std::mem::replace(&mut self.settings_menu.cdn_key, TextField::new(""));
-        if cx.field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0, 16.0)).changed {
+        if cx
+            .field(&mut edit, Rect::new(x + 1.0, y + 1.0, w - 2.0, 16.0))
+            .changed
+        {
             self.settings.cdn_public_key =
                 Some(edit.value().trim().to_owned()).filter(|v| !v.is_empty());
             self.save_settings();

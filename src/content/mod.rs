@@ -107,7 +107,10 @@ pub struct Contents {
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// `path` when it exists.
@@ -180,14 +183,19 @@ impl Contents {
             .into_iter()
             .map(|plugin| {
                 let stem = plugin.stem().to_owned();
-                let parent = self.mods.iter().find(|m| m.id.as_deref() == Some(stem.as_str()));
+                let parent = self
+                    .mods
+                    .iter()
+                    .find(|m| m.id.as_deref() == Some(stem.as_str()));
                 let market = plugin.wasm.as_ref().and_then(|w| w.market.clone());
                 let source = sources.files.get(&plugin.file).cloned();
                 let api = match &plugin.wasm {
                     Some(info) => info.api.clone(),
                     None => Some("native".to_owned()),
                 };
-                let data_name = market.as_ref().map_or(stem.as_str(), |m| m.plugin_name.as_str());
+                let data_name = market
+                    .as_ref()
+                    .map_or(stem.as_str(), |m| m.plugin_name.as_str());
                 let config = existing(dir.join(plugins::DATA).join(data_name));
                 let mut entry = Entry {
                     name: stem.clone(),
@@ -231,16 +239,29 @@ impl Contents {
             .into_iter()
             .map(|pack| {
                 let source = sources.files.get(&pack.name).cloned();
-                let name = pack.name.strip_suffix(".zip").unwrap_or(&pack.name).to_owned();
+                let name = pack
+                    .name
+                    .strip_suffix(".zip")
+                    .unwrap_or(&pack.name)
+                    .to_owned();
                 let api = pack.format.map(|format| match format {
                     Format::OptiFine => "OptiFine/Iris".to_owned(),
                     Format::Aperture => "Aperture".to_owned(),
                 });
                 Entry {
                     name: source.as_ref().map_or(name, |r| r.title.clone()),
-                    version: source.as_ref().map(|r| r.version.clone()).unwrap_or_default(),
-                    description: source.as_ref().map(|r| r.description.clone()).unwrap_or_default(),
-                    icon: source.as_ref().and_then(|r| r.icon_url.clone()).map_or(Icon::None, Icon::Url),
+                    version: source
+                        .as_ref()
+                        .map(|r| r.version.clone())
+                        .unwrap_or_default(),
+                    description: source
+                        .as_ref()
+                        .map(|r| r.description.clone())
+                        .unwrap_or_default(),
+                    icon: source
+                        .as_ref()
+                        .and_then(|r| r.icon_url.clone())
+                        .map_or(Icon::None, Icon::Url),
                     api,
                     enabled: Some(self.active_shader.as_deref() == Some(pack.name.as_str())),
                     config: existing(shaders::settings_file(dir, &pack.name)),
@@ -288,12 +309,15 @@ impl Contents {
                     return Ok(());
                 };
                 self.state.set_enabled(id, on);
-                self.state.save(&game_dir).map_err(|e| format!("{}: {e}", mods::STATE_FILE))?;
+                self.state
+                    .save(&game_dir)
+                    .map_err(|e| format!("{}: {e}", mods::STATE_FILE))?;
                 plugins::follow_mod(&game_dir.join(Kind::Plugins.folder()), id, on)
                     .map_err(|e| format!("{}: {e}", entry.file))?;
             }
             Kind::Plugins if entry.from_mod.is_none() => {
-                plugins::set_enabled(&entry.path, on).map_err(|e| format!("{}: {e}", entry.file))?;
+                plugins::set_enabled(&entry.path, on)
+                    .map_err(|e| format!("{}: {e}", entry.file))?;
             }
             Kind::Plugins => {}
             Kind::Shaders => {
@@ -328,16 +352,25 @@ mod tests {
         let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
         assert_eq!(contents.mods[0].api.as_deref(), Some("API 1"));
         let copy = &contents.plugins[0];
-        assert_eq!((copy.name.as_str(), copy.from_mod.as_deref()), ("Hello", Some("Hello")));
+        assert_eq!(
+            (copy.name.as_str(), copy.from_mod.as_deref()),
+            ("Hello", Some("Hello"))
+        );
         contents.switch(Kind::Mods, 0).unwrap();
         assert_eq!(contents.mods[0].enabled, Some(false));
         assert!(dir.join("plugins/hello.wasm.deactivated").is_file());
         assert_eq!(contents.plugins[0].enabled, Some(false));
         contents.switch(Kind::Plugins, 0).unwrap();
-        assert!(dir.join("plugins/hello.wasm.deactivated").is_file(), "a mod's copy follows the mod only");
+        assert!(
+            dir.join("plugins/hello.wasm.deactivated").is_file(),
+            "a mod's copy follows the mod only"
+        );
         contents.switch(Kind::Plugins, 1).unwrap();
         assert!(dir.join("plugins/Other.wasm.deactivated").is_file());
-        assert_eq!(contents.mods[0].info_line(Some("ab")), "Hello 1.0.0 (sha256:ab)");
+        assert_eq!(
+            contents.mods[0].info_line(Some("ab")),
+            "Hello 1.0.0 (sha256:ab)"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

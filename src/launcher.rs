@@ -112,7 +112,10 @@ impl RunningState {
 
     /// A popup covers the window: nothing under it reacts.
     fn modal_open(&self) -> bool {
-        self.crash.is_some() || self.mod_problems.is_some() || self.progress.is_some() || self.login.is_modal_open()
+        self.crash.is_some()
+            || self.mod_problems.is_some()
+            || self.progress.is_some()
+            || self.login.is_modal_open()
     }
 
     fn busy(&self) -> bool {
@@ -318,8 +321,11 @@ impl RunningState {
 
     /// A game ended while the window was open.
     fn game_ended(&mut self, finished: Finished) {
-        self.shell
-            .record_play(finished.account_key.as_deref(), &finished.instance, finished.secs);
+        self.shell.record_play(
+            finished.account_key.as_deref(),
+            &finished.instance,
+            finished.secs,
+        );
         if let Some(report) = finished.crash {
             self.crash = Some(report);
         }
@@ -411,7 +417,11 @@ fn unneeded_drivers(gpu: Option<&Gpu>, is_set: impl Fn(&str) -> bool) -> Option<
 /// The globs for the LLVM drivers a GPU of PCI vendor `vendor` doesn't draw with.
 #[cfg(target_os = "linux")]
 fn llvm_drivers_besides(vendor: u32) -> &'static str {
-    if vendor == AMD { "*lvp*" } else { "*lvp*,*radeon*" }
+    if vendor == AMD {
+        "*lvp*"
+    } else {
+        "*lvp*,*radeon*"
+    }
 }
 
 /// AMD's PCI vendor id.
@@ -462,13 +472,27 @@ fn system_lines(instance: &Instance, gpu: Option<&Gpu>) -> Vec<String> {
         lines.push(format!("RAM: {memory}"));
     }
     if let Some(Gpu { info, loader }) = gpu {
-        lines.push(format!("GPU: {}{}, {}", info.name, info.type_suffix, info.vendor));
-        let detail = if info.driver_detail.is_empty() { String::new() } else { format!(" ({})", info.driver_detail) };
+        lines.push(format!(
+            "GPU: {}{}, {}",
+            info.name, info.type_suffix, info.vendor
+        ));
+        let detail = if info.driver_detail.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", info.driver_detail)
+        };
         lines.push(format!("Driver: {}{detail}", info.driver));
-        lines.push(format!("Vulkan: device {}, loader {loader}", info.backend.trim_start_matches("Vulkan ")));
+        lines.push(format!(
+            "Vulkan: device {}, loader {loader}",
+            info.backend.trim_start_matches("Vulkan ")
+        ));
     }
     lines.push(format!("Runtimes: {}", sysinfo::runtimes()));
-    let engine = if instance.is_java() { "Java Edition" } else { "Melon" };
+    let engine = if instance.is_java() {
+        "Java Edition"
+    } else {
+        "Melon"
+    };
     let version = if instance.is_java() {
         instance.java_version.as_deref().unwrap_or(home::VERSION)
     } else {
@@ -540,7 +564,11 @@ fn spawn_game(
     let io = |e: std::io::Error| e.to_string();
     let logs = instance.path.join("logs");
     std::fs::create_dir_all(&logs).map_err(io)?;
-    let log = logs.join(if instance.is_java() { "launcher.log" } else { "latest.log" });
+    let log = logs.join(if instance.is_java() {
+        "launcher.log"
+    } else {
+        "latest.log"
+    });
     let file = Arc::new(Mutex::new(std::fs::File::create(&log).map_err(io)?));
     for line in system_lines(&instance, gpu) {
         log_line(&file, &line);
@@ -661,12 +689,23 @@ fn exit_code(status: std::process::ExitStatus) -> String {
 fn log_exit(game: &RunningGame, status: Option<std::process::ExitStatus>) {
     let line = match status {
         Some(status) => {
-            let name = status.code().and_then(load_failure).map(|(name, _)| format!(" ({name})"));
-            format!("game exited with code {}{}", exit_code(status), name.unwrap_or_default())
+            let name = status
+                .code()
+                .and_then(load_failure)
+                .map(|(name, _)| format!(" ({name})"));
+            format!(
+                "game exited with code {}{}",
+                exit_code(status),
+                name.unwrap_or_default()
+            )
         }
         None => "lost track of the game process".to_owned(),
     };
-    let stopped = if game.stopped { ", stopped by the launcher" } else { "" };
+    let stopped = if game.stopped {
+        ", stopped by the launcher"
+    } else {
+        ""
+    };
     log_line(&game.file, &format!("{line}{stopped}"));
 }
 
@@ -711,7 +750,12 @@ fn keys_of(event: &KeyEvent, shortcut: bool) -> Vec<Key> {
         _ => event
             .text
             .as_ref()
-            .map(|text| text.chars().filter(|c| !c.is_control()).map(Key::Char).collect())
+            .map(|text| {
+                text.chars()
+                    .filter(|c| !c.is_control())
+                    .map(Key::Char)
+                    .collect()
+            })
             .unwrap_or_default(),
     }
 }
@@ -940,9 +984,18 @@ impl App {
         let actions = state.shell.frame(&mut cx, &status, modal);
         cx.active = true;
         state.login.frame(&mut cx);
-        let close_progress = state.progress.as_ref().is_some_and(|progress| progress.frame(&mut cx));
-        let choice = state.crash.as_ref().map_or(Choice::None, |crash| crash.frame(&mut cx));
-        let problems = state.mod_problems.as_ref().map_or(ProblemsChoice::None, |p| p.frame(&mut cx));
+        let close_progress = state
+            .progress
+            .as_ref()
+            .is_some_and(|progress| progress.frame(&mut cx));
+        let choice = state
+            .crash
+            .as_ref()
+            .map_or(Choice::None, |crash| crash.frame(&mut cx));
+        let problems = state
+            .mod_problems
+            .as_ref()
+            .map_or(ProblemsChoice::None, |p| p.frame(&mut cx));
         cx.finish();
         let cursor = cx.cursor;
 
@@ -1020,7 +1073,12 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
         let Some(state) = &mut self.state else { return };
         if state.window.id() != window_id {
             return;
@@ -1044,7 +1102,9 @@ impl ApplicationHandler for App {
                 let (x, y) = state.pointer();
                 let now = Instant::now();
                 state.input.double_click = state.last_press.is_some_and(|(at, (px, py))| {
-                    now.duration_since(at) < DOUBLE_CLICK && (px - x).abs() < 4.0 && (py - y).abs() < 4.0
+                    now.duration_since(at) < DOUBLE_CLICK
+                        && (px - x).abs() < 4.0
+                        && (py - y).abs() < 4.0
                 });
                 state.last_press = (!state.input.double_click).then_some((now, (x, y)));
                 state.input.click = Some((x, y));
@@ -1137,7 +1197,10 @@ mod tests {
     fn windows_load_failures_are_named() {
         let status = std::process::ExitStatus::from_raw(0xC000_0139);
         assert_eq!(exit_code(status), "0xC0000139");
-        assert_eq!(status.code().and_then(load_failure).map(|(name, _)| name), Some("STATUS_ENTRYPOINT_NOT_FOUND"));
+        assert_eq!(
+            status.code().and_then(load_failure).map(|(name, _)| name),
+            Some("STATUS_ENTRYPOINT_NOT_FOUND")
+        );
         assert_eq!(exit_code(std::process::ExitStatus::from_raw(1)), "1");
         assert_eq!(load_failure(1), None);
     }
@@ -1151,11 +1214,20 @@ mod linux_tests {
     fn only_a_hardware_vulkan_gpu_lets_lavapipe_go() {
         assert!(hardware_vulkan("Vulkan 1.4.357", " (dGPU)"));
         assert!(hardware_vulkan("Vulkan 1.3.0", " (iGPU)"));
-        assert!(!hardware_vulkan("Vulkan 1.4.363", " (software)"), "lavapipe itself draws");
+        assert!(
+            !hardware_vulkan("Vulkan 1.4.363", " (software)"),
+            "lavapipe itself draws"
+        );
         assert!(!hardware_vulkan("Vulkan 1.3.0", " (vGPU)"));
         assert!(!hardware_vulkan("Vulkan", ""), "no device read");
-        assert!(!hardware_vulkan("OpenGL 4.6", ""), "the launcher drew on GL");
-        assert!(!software_driver_unneeded(None, |_| false), "no renderer, no answer");
+        assert!(
+            !hardware_vulkan("OpenGL 4.6", ""),
+            "the launcher drew on GL"
+        );
+        assert!(
+            !software_driver_unneeded(None, |_| false),
+            "no renderer, no answer"
+        );
         assert!(unneeded_drivers(None, |_| false).is_none());
     }
 

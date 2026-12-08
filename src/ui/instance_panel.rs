@@ -2,17 +2,17 @@
 //! that open the content menu) and what it is (version, folders, statistics, sharing).
 
 use super::instance_grid::icon_key;
+use super::kit::Rect;
 use super::kit::icons;
 use super::kit::theme;
 use super::kit::{BUTTON_H, Btn, Cx, GAP};
+use super::picker::Pick;
 use super::shell::{Action, Page, Purpose, Shell, Status};
 use crate::catalog;
 use crate::content::Kind as ContentKind;
 use crate::play::PlayState;
-use crate::store::shared::{self, Kind};
 use crate::store::instances::{self, Engine, Instance, LOCAL_VERSION};
-use super::kit::Rect;
-use super::picker::Pick;
+use crate::store::shared::{self, Kind};
 use std::path::Path;
 
 const HEAD_H: f32 = 48.0;
@@ -43,20 +43,45 @@ fn kind_key(kind: Kind) -> &'static str {
 }
 
 impl Shell {
-    pub(super) fn instance_panel(&mut self, cx: &mut Cx, area: Rect, status: &Status, out: &mut Vec<Action>) {
+    pub(super) fn instance_panel(
+        &mut self,
+        cx: &mut Cx,
+        area: Rect,
+        status: &Status,
+        out: &mut Vec<Action>,
+    ) {
         cx.frame(area, theme::PANEL, theme::EDGE);
         let Some(instance) = self.selected().cloned() else {
             let rect = Rect::new(area.x + 16.0, area.y + 24.0, area.w - 32.0, 40.0);
             cx.text(cx.t("panel.none"), rect.x, rect.y, theme::TEXT);
-            cx.paragraph(cx.t("panel.none_hint"), rect.x, rect.y + 14.0, rect.w, theme::DIM);
+            cx.paragraph(
+                cx.t("panel.none_hint"),
+                rect.x,
+                rect.y + 14.0,
+                rect.w,
+                theme::DIM,
+            );
             let create = Rect::new(rect.x, rect.y + 44.0, 110.0, BUTTON_H);
-            if cx.button(create, cx.t("instances.new"), Btn::PRIMARY.icon(icons::PLUS)) {
+            if cx.button(
+                create,
+                cx.t("instances.new"),
+                Btn::PRIMARY.icon(icons::PLUS),
+            ) {
                 self.open_prompt(cx, Purpose::NewInstance, "");
             }
             return;
         };
-        self.panel_head(cx, Rect::new(area.x, area.y, area.w, HEAD_H), &instance, status, out);
-        cx.fill(Rect::new(area.x + 1.0, area.y + HEAD_H, area.w - 2.0, 1.0), theme::EDGE);
+        self.panel_head(
+            cx,
+            Rect::new(area.x, area.y, area.w, HEAD_H),
+            &instance,
+            status,
+            out,
+        );
+        cx.fill(
+            Rect::new(area.x + 1.0, area.y + HEAD_H, area.w - 2.0, 1.0),
+            theme::EDGE,
+        );
 
         let top = area.y + HEAD_H + 7.0;
         let height = area.bottom() - 7.0 - top;
@@ -64,7 +89,14 @@ impl Shell {
         self.side_column(cx, side, &instance, status);
     }
 
-    fn panel_head(&mut self, cx: &mut Cx, head: Rect, instance: &Instance, status: &Status, out: &mut Vec<Action>) {
+    fn panel_head(
+        &mut self,
+        cx: &mut Cx,
+        head: Rect,
+        instance: &Instance,
+        status: &Status,
+        out: &mut Vec<Action>,
+    ) {
         let icon = Rect::new(head.x + 8.0, head.y + 8.0, 32.0, 32.0);
         self.instance_icon(cx, instance, icon);
         if cx.hot(icon) {
@@ -90,7 +122,9 @@ impl Shell {
                 PlayState::Start => ("play.start", Btn::PRIMARY.icon(icons::PLAY)),
                 PlayState::Download => ("play.download", Btn::PRIMARY.icon(icons::DOWNLOAD)),
                 PlayState::Update => ("play.update", Btn::PRIMARY.icon(icons::UPDATE)),
-                PlayState::Locked(_) => ("play.locked", Btn::NORMAL.icon(icons::LOCK).enabled(false)),
+                PlayState::Locked(_) => {
+                    ("play.locked", Btn::NORMAL.icon(icons::LOCK).enabled(false))
+                }
             };
             if cx.button(action, cx.t(label), btn) {
                 self.press_play(&state, None, status, out);
@@ -118,22 +152,38 @@ impl Shell {
         let text_w = right - text_x;
         cx.label(&instance.name, text_x, head.y + 11.0, text_w, theme::TEXT);
         let (engine, color) = if instance.is_java() {
-            let version = instance.java_version.as_deref().unwrap_or(melon_base::home::VERSION);
+            let version = instance
+                .java_version
+                .as_deref()
+                .unwrap_or(melon_base::home::VERSION);
             (cx.tf("panel.java_line", &[version]), theme::JAVA)
         } else {
-            (cx.tf("panel.melon_line", &[&self.version_label(cx, instance)]), theme::ACCENT)
+            (
+                cx.tf("panel.melon_line", &[&self.version_label(cx, instance)]),
+                theme::ACCENT,
+            )
         };
         let engine = cx.fit(&engine, text_w / super::kit::SMALL);
         let w = cx.small(&engine, text_x, head.y + 24.0, color);
         if let Some(group) = &instance.group {
             let group = cx.tf("panel.group_line", &[group]);
-            cx.small_label(&group, text_x + w + 8.0, head.y + 24.0, text_w - w - 8.0, theme::DIM);
+            cx.small_label(
+                &group,
+                text_x + w + 8.0,
+                head.y + 24.0,
+                text_w - w - 8.0,
+                theme::DIM,
+            );
         }
     }
 
     /// Asks for a PNG to make the instance's icon; [`Shell::picked`] takes the answer.
     fn change_icon(&mut self, cx: &Cx, instance: &Instance) {
-        self.picker.file(Pick::InstanceIcon(instance.id.clone()), cx.t("panel.change_icon"), "png");
+        self.picker.file(
+            Pick::InstanceIcon(instance.id.clone()),
+            cx.t("panel.change_icon"),
+            "png",
+        );
     }
 
     /// Makes `png` the icon of the instance with this id.
@@ -144,7 +194,11 @@ impl Shell {
         };
         let set = instances::set_icon(&instance, png);
         if let Err(error) = &set {
-            melon_base::warn!("icon: {} not set from {}: {error}", instance.icon_path().display(), png.display());
+            melon_base::warn!(
+                "icon: {} not set from {}: {error}",
+                instance.icon_path().display(),
+                png.display()
+            );
         }
         if self.report(set).is_some() {
             melon_base::info!("icon: {} set", instance.icon_path().display());
@@ -167,7 +221,13 @@ impl Shell {
     /// The column: content, version or Java, folders, statistics, sharing, managing.
     fn side_column(&mut self, cx: &mut Cx, area: Rect, instance: &Instance, status: &Status) {
         let java_h = if instance.is_java() { 122.0 } else { 54.0 };
-        let content_h = (11.0 + 3.0 * CONTENT_ROW + 8.0) + java_h + 8.0 + (11.0 + 4.0 * ROW + 8.0) + (11.0 + 36.0 + 8.0) + (11.0 + 7.0 * ROW + 8.0) + (11.0 + 3.0 * ROW + 4.0);
+        let content_h = (11.0 + 3.0 * CONTENT_ROW + 8.0)
+            + java_h
+            + 8.0
+            + (11.0 + 4.0 * ROW + 8.0)
+            + (11.0 + 36.0 + 8.0)
+            + (11.0 + 7.0 * ROW + 8.0)
+            + (11.0 + 3.0 * ROW + 4.0);
         let mut scroll = std::mem::take(&mut self.side_scroll);
         let mut y = scroll.begin(cx, area, content_h);
         let (x, w) = (area.x, area.w - 5.0);
@@ -185,7 +245,12 @@ impl Shell {
         y = cx.section(cx.t("panel.folders"), x, y, w);
         let half = ((w - 4.0) / 2.0).floor();
         for (i, (key, folder)) in FOLDERS.iter().enumerate() {
-            let rect = Rect::new(x + (i % 2) as f32 * (half + 4.0), y + (i / 2) as f32 * ROW, half, ROW - 2.0);
+            let rect = Rect::new(
+                x + (i % 2) as f32 * (half + 4.0),
+                y + (i / 2) as f32 * ROW,
+                half,
+                ROW - 2.0,
+            );
             if cx.button(rect, cx.t(key), Btn::NORMAL.small()) {
                 let path = instance.path.join(folder);
                 let _ = std::fs::create_dir_all(&path);
@@ -203,10 +268,18 @@ impl Shell {
             Some(at) => cx.tr.ago(crate::store::now_secs().saturating_sub(at)),
             None => cx.t("stats.never").to_owned(),
         };
-        let server = self.disk.last_server.clone().unwrap_or_else(|| cx.t("stats.no_server").to_owned());
-        for (i, (key, value)) in [("stats.playtime", played), ("stats.last_played", last), ("stats.last_server", server)]
-            .iter()
-            .enumerate()
+        let server = self
+            .disk
+            .last_server
+            .clone()
+            .unwrap_or_else(|| cx.t("stats.no_server").to_owned());
+        for (i, (key, value)) in [
+            ("stats.playtime", played),
+            ("stats.last_played", last),
+            ("stats.last_server", server),
+        ]
+        .iter()
+        .enumerate()
         {
             let line_y = y + i as f32 * 12.0;
             let label_w = cx.small(cx.t(key), x, line_y, theme::DIM);
@@ -220,30 +293,60 @@ impl Shell {
         y += 8.0;
 
         y = cx.section(cx.t("panel.manage"), x, y, w);
-        if cx.button(Rect::new(x, y, half, ROW - 2.0), cx.t("manage.rename"), Btn::NORMAL.small()) {
+        if cx.button(
+            Rect::new(x, y, half, ROW - 2.0),
+            cx.t("manage.rename"),
+            Btn::NORMAL.small(),
+        ) {
             self.open_prompt(cx, Purpose::RenameInstance, &instance.name);
         }
-        if cx.button(Rect::new(x + half + 4.0, y, half, ROW - 2.0), cx.t("manage.group"), Btn::NORMAL.small()) {
-            self.open_prompt(cx, Purpose::GroupInstance, instance.group.as_deref().unwrap_or(""));
+        if cx.button(
+            Rect::new(x + half + 4.0, y, half, ROW - 2.0),
+            cx.t("manage.group"),
+            Btn::NORMAL.small(),
+        ) {
+            self.open_prompt(
+                cx,
+                Purpose::GroupInstance,
+                instance.group.as_deref().unwrap_or(""),
+            );
         }
-        if cx.button(Rect::new(x, y + ROW, half, ROW - 2.0), cx.t("manage.duplicate"), Btn::NORMAL.small()) {
+        if cx.button(
+            Rect::new(x, y + ROW, half, ROW - 2.0),
+            cx.t("manage.duplicate"),
+            Btn::NORMAL.small(),
+        ) {
             self.open_prompt(cx, Purpose::CopyInstance, "");
         }
         let what = format!("delete:{}", instance.id);
-        let label = if self.confirming(&what) { "manage.delete_sure" } else { "manage.delete" };
+        let label = if self.confirming(&what) {
+            "manage.delete_sure"
+        } else {
+            "manage.delete"
+        };
         let delete = Rect::new(x + half + 4.0, y + ROW, half, ROW - 2.0);
-        if cx.button(delete, cx.t(label), Btn::DANGER.small().enabled(!locked)) && self.confirmed(&what) {
+        if cx.button(delete, cx.t(label), Btn::DANGER.small().enabled(!locked))
+            && self.confirmed(&what)
+        {
             let deleted = instances::delete(&self.home, &instance.id);
             self.report(deleted);
             self.reload();
         }
         cx.tooltip(delete, cx.t("manage.delete_tip"));
-        if cx.button(Rect::new(x, y + 2.0 * ROW, half, ROW - 2.0), cx.t("manage.icon"), Btn::NORMAL.small()) {
+        if cx.button(
+            Rect::new(x, y + 2.0 * ROW, half, ROW - 2.0),
+            cx.t("manage.icon"),
+            Btn::NORMAL.small(),
+        ) {
             self.change_icon(cx, instance);
         }
         let has_icon = instance.icon_path().is_file();
         let reset = Rect::new(x + half + 4.0, y + 2.0 * ROW, half, ROW - 2.0);
-        if cx.button(reset, cx.t("manage.icon_reset"), Btn::NORMAL.small().enabled(has_icon)) {
+        if cx.button(
+            reset,
+            cx.t("manage.icon_reset"),
+            Btn::NORMAL.small().enabled(has_icon),
+        ) {
             let cleared = instances::clear_icon(instance);
             if self.report(cleared).is_some() {
                 self.textures.forget(&icon_key(instance));
@@ -273,7 +376,12 @@ impl Shell {
             let text_y = rect.y + (rect.h - 8.0) / 2.0;
             cx.label(cx.t(key), rect.x + 8.0, text_y, rect.w - 70.0, theme::TEXT);
             let (chevron_w, chevron_h) = icons::size(icons::CHEVRON_RIGHT);
-            cx.icon(icons::CHEVRON_RIGHT, rect.right() - 8.0 - chevron_w, rect.y + (rect.h - chevron_h) / 2.0, theme::DIM);
+            cx.icon(
+                icons::CHEVRON_RIGHT,
+                rect.right() - 8.0 - chevron_w,
+                rect.y + (rect.h - chevron_h) / 2.0,
+                theme::DIM,
+            );
             let count = self.content.count(kind).to_string();
             let count_x = rect.right() - 14.0 - chevron_w - cx.text_width(&count);
             cx.text(&count, count_x, text_y, theme::DIM);
@@ -287,7 +395,15 @@ impl Shell {
     }
 
     /// A Melon instance's client version and engine.
-    fn version_block(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32, instance: &Instance, locked: bool) -> f32 {
+    fn version_block(
+        &mut self,
+        cx: &mut Cx,
+        x: f32,
+        y: f32,
+        w: f32,
+        instance: &Instance,
+        locked: bool,
+    ) -> f32 {
         let y = cx.section(cx.t("panel.version"), x, y, w);
         let mut versions = catalog::game_versions();
         for installed in &self.disk.installed {
@@ -309,15 +425,21 @@ impl Shell {
             Some(pinned) => versions.iter().position(|v| v == pinned).map(|i| i + 1),
         };
         let listed = versions.clone();
-        let picked = cx.dropdown("version", Rect::new(x, y, w, ROW - 2.0), &label, !locked, move || {
-            let mut items = vec![latest];
-            items.extend(listed.iter().map(|v| match installed.contains(v) {
-                true => format!("{v}  {tag}"),
-                false => v.clone(),
-            }));
-            items.push(local);
-            (items, current)
-        });
+        let picked = cx.dropdown(
+            "version",
+            Rect::new(x, y, w, ROW - 2.0),
+            &label,
+            !locked,
+            move || {
+                let mut items = vec![latest];
+                items.extend(listed.iter().map(|v| match installed.contains(v) {
+                    true => format!("{v}  {tag}"),
+                    false => v.clone(),
+                }));
+                items.push(local);
+                (items, current)
+            },
+        );
         if let Some(index) = picked {
             let version = match index {
                 0 => None,
@@ -328,17 +450,31 @@ impl Shell {
             self.report(set);
             self.reload();
         }
-        self.engine_dropdown(cx, Rect::new(x, y + ROW + 2.0, w, ROW - 2.0), instance, locked);
+        self.engine_dropdown(
+            cx,
+            Rect::new(x, y + ROW + 2.0, w, ROW - 2.0),
+            instance,
+            locked,
+        );
         y + 2.0 * ROW + 2.0
     }
 
     fn engine_dropdown(&mut self, cx: &mut Cx, rect: Rect, instance: &Instance, locked: bool) {
-        let engines = [cx.t("engine.melon").to_owned(), cx.t("engine.java").to_owned()];
+        let engines = [
+            cx.t("engine.melon").to_owned(),
+            cx.t("engine.java").to_owned(),
+        ];
         let current = usize::from(instance.is_java());
         let label = cx.tf("panel.engine", &[&engines[current]]);
-        let picked = cx.dropdown("engine", rect, &label, !locked, move || (engines.to_vec(), Some(current)));
+        let picked = cx.dropdown("engine", rect, &label, !locked, move || {
+            (engines.to_vec(), Some(current))
+        });
         if let Some(index) = picked.filter(|i| *i != current) {
-            let engine = if index == 1 { Engine::Java } else { Engine::Melon };
+            let engine = if index == 1 {
+                Engine::Java
+            } else {
+                Engine::Melon
+            };
             let set = instances::set_engine(&self.home, &instance.id, engine);
             self.report(set);
             self.reload();
@@ -346,7 +482,15 @@ impl Shell {
     }
 
     /// A Java instance's block, set apart in orange: Minecraft version, runtime, memory.
-    fn java_block(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32, instance: &Instance, locked: bool) -> f32 {
+    fn java_block(
+        &mut self,
+        cx: &mut Cx,
+        x: f32,
+        y: f32,
+        w: f32,
+        instance: &Instance,
+        locked: bool,
+    ) -> f32 {
         let block = Rect::new(x, y, w, 122.0);
         cx.frame(block, theme::JAVA_SOFT, theme::alpha(theme::JAVA, 0.45));
         cx.fill(Rect::new(block.x, block.y, 2.0, block.h), theme::JAVA);
@@ -354,8 +498,17 @@ impl Shell {
         let mut iy = y + 6.0;
         cx.small(&cx.t("java.title").to_uppercase(), ix, iy, theme::JAVA);
         iy += 11.0;
-        let version = instance.java_version.as_deref().unwrap_or(melon_base::home::VERSION);
-        cx.label(&cx.tf("java.minecraft", &[version]), ix, iy, iw, theme::TEXT);
+        let version = instance
+            .java_version
+            .as_deref()
+            .unwrap_or(melon_base::home::VERSION);
+        cx.label(
+            &cx.tf("java.minecraft", &[version]),
+            ix,
+            iy,
+            iw,
+            theme::TEXT,
+        );
         iy += 12.0;
 
         let runtimes = self.javas().to_vec();
@@ -371,20 +524,33 @@ impl Shell {
             (Some(_), Some(i)) => runtimes[i - 1].label(),
             (Some(path), None) => path.to_owned(),
         };
-        let (default, browse) = (cx.t("java.default").to_owned(), cx.t("java.browse").to_owned());
+        let (default, browse) = (
+            cx.t("java.default").to_owned(),
+            cx.t("java.browse").to_owned(),
+        );
         let labels: Vec<String> = runtimes.iter().map(|r| r.label()).collect();
-        let picked = cx.dropdown("java-runtime", Rect::new(ix, iy, iw, ROW - 2.0), &label, !locked, move || {
-            let mut items = vec![default];
-            items.extend(labels);
-            items.push(browse);
-            (items, current)
-        });
+        let picked = cx.dropdown(
+            "java-runtime",
+            Rect::new(ix, iy, iw, ROW - 2.0),
+            &label,
+            !locked,
+            move || {
+                let mut items = vec![default];
+                items.extend(labels);
+                items.push(browse);
+                (items, current)
+            },
+        );
         if let Some(index) = picked {
             let path = match index {
                 0 => Some(None),
                 i if i <= runtimes.len() => Some(Some(runtimes[i - 1].path.display().to_string())),
                 _ => {
-                    self.picker.file(Pick::InstanceJava(instance.id.clone()), cx.t("java.browse"), if cfg!(windows) { "exe" } else { "*" });
+                    self.picker.file(
+                        Pick::InstanceJava(instance.id.clone()),
+                        cx.t("java.browse"),
+                        if cfg!(windows) { "exe" } else { "*" },
+                    );
                     None
                 }
             };
@@ -396,7 +562,10 @@ impl Shell {
         }
         iy += ROW + 2.0;
 
-        let default_memory = cx.tf("java.memory_default", &[&self.settings.memory_mb().to_string()]);
+        let default_memory = cx.tf(
+            "java.memory_default",
+            &[&self.settings.memory_mb().to_string()],
+        );
         let label = match instance.memory_mb {
             Some(mb) => cx.tf("java.memory", &[&mb.to_string()]),
             None => default_memory.clone(),
@@ -405,12 +574,21 @@ impl Shell {
             None => Some(0),
             Some(mb) => MEMORY_STEPS.iter().position(|s| *s == mb).map(|i| i + 1),
         };
-        let steps: Vec<String> = MEMORY_STEPS.iter().map(|mb| cx.tf("java.memory", &[&mb.to_string()])).collect();
-        let picked = cx.dropdown("java-memory", Rect::new(ix, iy, iw, ROW - 2.0), &label, !locked, move || {
-            let mut items = vec![default_memory];
-            items.extend(steps);
-            (items, current)
-        });
+        let steps: Vec<String> = MEMORY_STEPS
+            .iter()
+            .map(|mb| cx.tf("java.memory", &[&mb.to_string()]))
+            .collect();
+        let picked = cx.dropdown(
+            "java-memory",
+            Rect::new(ix, iy, iw, ROW - 2.0),
+            &label,
+            !locked,
+            move || {
+                let mut items = vec![default_memory];
+                items.extend(steps);
+                (items, current)
+            },
+        );
         if let Some(index) = picked {
             let memory = index.checked_sub(1).map(|i| MEMORY_STEPS[i]);
             let set = instances::set_memory(&self.home, &instance.id, memory);
@@ -433,7 +611,15 @@ impl Shell {
 
     /// Which shared folder the instance uses, which of its folders are linked into it, and
     /// copying from it once.
-    fn sharing_block(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32, instance: &Instance, locked: bool) -> f32 {
+    fn sharing_block(
+        &mut self,
+        cx: &mut Cx,
+        x: f32,
+        y: f32,
+        w: f32,
+        instance: &Instance,
+        locked: bool,
+    ) -> f32 {
         let mut y = cx.section(cx.t("panel.sharing"), x, y, w);
         let sets = self.disk.shared.clone();
         let current = sets.iter().position(|s| *s == instance.shared_folder);
@@ -463,7 +649,13 @@ impl Shell {
         }
         y += ROW;
         let copy_w = 40.0;
-        let row = |y: f32| (Rect::new(x, y, w - copy_w - 30.0, ROW), Rect::new(x + w - copy_w - 24.0, y + 1.0, copy_w, ROW - 2.0), Rect::new(x + w - 20.0, y, 20.0, ROW));
+        let row = |y: f32| {
+            (
+                Rect::new(x, y, w - copy_w - 30.0, ROW),
+                Rect::new(x + w - copy_w - 24.0, y + 1.0, copy_w, ROW - 2.0),
+                Rect::new(x + w - 20.0, y, 20.0, ROW),
+            )
+        };
         for kind in Kind::ALL {
             let (label, copy, toggle) = row(y);
             let linked = instance.shared.get(kind);
@@ -472,11 +664,25 @@ impl Shell {
                 cx.icon(icons::LINK, label.x, label.y + 4.0, theme::ACCENT);
             }
             let indent = if linked { 12.0 } else { 0.0 };
-            cx.label(cx.t(kind_key(kind)), label.x + indent, label.y + 5.0, label.w - indent, color);
-            if cx.button(copy, cx.t("share.copy"), Btn::GHOST.small().enabled(!linked && !locked)) {
-                let copied = shared::copy_into(&self.home, &instance.shared_folder, &instance.path, kind);
+            cx.label(
+                cx.t(kind_key(kind)),
+                label.x + indent,
+                label.y + 5.0,
+                label.w - indent,
+                color,
+            );
+            if cx.button(
+                copy,
+                cx.t("share.copy"),
+                Btn::GHOST.small().enabled(!linked && !locked),
+            ) {
+                let copied =
+                    shared::copy_into(&self.home, &instance.shared_folder, &instance.path, kind);
                 if self.report(copied).is_some() {
-                    self.notify(cx.tf("share.copied", &[cx.t(kind_key(kind)), &instance.shared_folder]));
+                    self.notify(cx.tf(
+                        "share.copied",
+                        &[cx.t(kind_key(kind)), &instance.shared_folder],
+                    ));
                     self.refresh_content();
                 }
             }
@@ -491,11 +697,25 @@ impl Shell {
         }
         let (label, copy, toggle) = row(y);
         let linked = instance.use_global_options;
-        cx.label(cx.t("share.options"), label.x, label.y + 5.0, label.w, if linked { theme::ACCENT } else { theme::TEXT });
-        if cx.button(copy, cx.t("share.copy"), Btn::GHOST.small().enabled(!linked && !locked)) {
-            let copied = shared::copy_options_into(&self.home, &instance.shared_folder, &instance.path);
+        cx.label(
+            cx.t("share.options"),
+            label.x,
+            label.y + 5.0,
+            label.w,
+            if linked { theme::ACCENT } else { theme::TEXT },
+        );
+        if cx.button(
+            copy,
+            cx.t("share.copy"),
+            Btn::GHOST.small().enabled(!linked && !locked),
+        ) {
+            let copied =
+                shared::copy_options_into(&self.home, &instance.shared_folder, &instance.path);
             if self.report(copied).is_some() {
-                self.notify(cx.tf("share.copied", &[cx.t("share.options"), &instance.shared_folder]));
+                self.notify(cx.tf(
+                    "share.copied",
+                    &[cx.t("share.options"), &instance.shared_folder],
+                ));
             }
         }
         cx.tooltip(copy, cx.t("share.copy_tip"));

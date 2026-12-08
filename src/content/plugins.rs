@@ -25,7 +25,10 @@ pub struct Plugin {
 impl Plugin {
     /// The file name without its extension, what a mod's copy is named by.
     pub fn stem(&self) -> &str {
-        Path::new(&self.file).file_stem().and_then(|s| s.to_str()).unwrap_or(&self.file)
+        Path::new(&self.file)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.file)
     }
 }
 
@@ -58,9 +61,18 @@ pub fn list(dir: &Path) -> Vec<Plugin> {
             let wasm = file
                 .to_ascii_lowercase()
                 .ends_with(".wasm")
-                .then(|| std::fs::read(&path).ok().and_then(|bytes| wasm::read(&bytes)))
+                .then(|| {
+                    std::fs::read(&path)
+                        .ok()
+                        .and_then(|bytes| wasm::read(&bytes))
+                })
                 .flatten();
-            Some(Plugin { path, file, enabled, wasm })
+            Some(Plugin {
+                path,
+                file,
+                enabled,
+                wasm,
+            })
         })
         .collect();
     plugins.sort_by_key(|p| p.file.to_lowercase());
@@ -69,7 +81,10 @@ pub fn list(dir: &Path) -> Vec<Plugin> {
 
 /// Switches the plugin at `path` on or off by renaming it. Returns where it is now.
 pub fn set_enabled(path: &Path, on: bool) -> std::io::Result<PathBuf> {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
     let target = match (name.strip_suffix(OFF), on) {
         (Some(file), true) => path.with_file_name(file),
         (None, false) => path.with_file_name(format!("{name}{OFF}")),

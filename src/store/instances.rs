@@ -32,7 +32,14 @@ const ICON: &str = "icon.png";
 pub const ICON_SIDE: u32 = 128;
 const NOT_COPIED: &[&str] = &["logs", "crash-reports", ".cache", "natives"];
 /// Folders every instance has.
-const GAME_DIRS: [&str; 6] = ["mods", "plugins", "saves", "resourcepacks", "shaderpacks", "logs"];
+const GAME_DIRS: [&str; 6] = [
+    "mods",
+    "plugins",
+    "saves",
+    "resourcepacks",
+    "shaderpacks",
+    "logs",
+];
 /// What the main folder held for the game before instances had folders of their own.
 const LEGACY_GAME_FILES: &[&str] = &[
     "saves",
@@ -231,7 +238,11 @@ pub fn slug(name: &str) -> String {
         }
     }
     let out = out.trim_matches('-').to_string();
-    if out.is_empty() { "instance".into() } else { out }
+    if out.is_empty() {
+        "instance".into()
+    } else {
+        out
+    }
 }
 
 /// The folder of the instance `id`.
@@ -341,7 +352,12 @@ pub fn list(main: &Path) -> Vec<Instance> {
         .iter()
         .map(|id| from_meta(id, &dir(main, id), &store, &extras))
         .collect();
-    out.sort_by_key(|i| (i.group.clone().unwrap_or_default().to_lowercase(), i.name.to_lowercase()));
+    out.sort_by_key(|i| {
+        (
+            i.group.clone().unwrap_or_default().to_lowercase(),
+            i.name.to_lowercase(),
+        )
+    });
     out
 }
 
@@ -349,7 +365,9 @@ fn from_meta(id: &str, path: &Path, store: &Store, extras: &Extras) -> Instance 
     let meta = store.instances.get(id).cloned().unwrap_or_default();
     let extra = extras.instances.get(id).cloned().unwrap_or_default();
     let java_version = match meta.engine {
-        Engine::Java => meta.java_version.or_else(|| Some(melon_base::home::VERSION.into())),
+        Engine::Java => meta
+            .java_version
+            .or_else(|| Some(melon_base::home::VERSION.into())),
         Engine::Melon => meta.java_version,
     };
     Instance {
@@ -367,7 +385,9 @@ fn from_meta(id: &str, path: &Path, store: &Store, extras: &Extras) -> Instance 
         java_path: extra.java_path,
         memory_mb: extra.memory_mb,
         shared: extra.shared,
-        shared_folder: extra.shared_folder.unwrap_or_else(|| shared::GLOBAL.to_owned()),
+        shared_folder: extra
+            .shared_folder
+            .unwrap_or_else(|| shared::GLOBAL.to_owned()),
         crashed: extra.crashed,
     }
 }
@@ -408,7 +428,13 @@ fn create_from(main: &Path, name: &str, from: Option<&Instance>) -> std::io::Res
     std::fs::create_dir_all(main.join(OWN))?;
     let base = slug(name);
     let id = (1..)
-        .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+        .map(|n| {
+            if n == 1 {
+                base.clone()
+            } else {
+                format!("{base}-{n}")
+            }
+        })
         .find(|s| !dir(main, s).exists())
         .expect("slug");
     let path = dir(main, &id);
@@ -437,7 +463,8 @@ fn create_from(main: &Path, name: &str, from: Option<&Instance>) -> std::io::Res
                 java_path: from.java_path.clone(),
                 memory_mb: from.memory_mb,
                 shared: from.shared,
-                shared_folder: (from.shared_folder != shared::GLOBAL).then(|| from.shared_folder.clone()),
+                shared_folder: (from.shared_folder != shared::GLOBAL)
+                    .then(|| from.shared_folder.clone()),
                 crashed: None,
             },
         );
@@ -507,7 +534,9 @@ pub fn rename(main: &Path, id: &str, name: &str) -> std::io::Result<Instance> {
     {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
-    edit_meta(main, id, |meta| meta.name = (name != id).then(|| name.to_string()))
+    edit_meta(main, id, |meta| {
+        meta.name = (name != id).then(|| name.to_string())
+    })
 }
 
 /// Moves the instance into a group; an empty name takes it out.
@@ -608,13 +637,25 @@ pub fn relink_all(main: &Path) {
 
 /// Makes an image the instance's icon: its middle square, at most [`ICON_SIDE`] wide, as PNG.
 pub fn set_icon(instance: &Instance, image: &Path) -> std::io::Result<()> {
-    let bad = |e: image::ImageError| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string());
-    let image = image::ImageReader::open(image)?.with_guessed_format()?.decode().map_err(bad)?;
+    let bad =
+        |e: image::ImageError| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string());
+    let image = image::ImageReader::open(image)?
+        .with_guessed_format()?
+        .decode()
+        .map_err(bad)?;
     let side = image.width().min(image.height());
     if side == 0 {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the image is empty"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the image is empty",
+        ));
     }
-    let square = image.crop_imm((image.width() - side) / 2, (image.height() - side) / 2, side, side);
+    let square = image.crop_imm(
+        (image.width() - side) / 2,
+        (image.height() - side) / 2,
+        side,
+        side,
+    );
     let square = if side > ICON_SIDE {
         square.resize_exact(ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Triangle)
     } else {
@@ -750,7 +791,10 @@ mod tests {
         let fake = main.join("fake.png");
         std::fs::write(&fake, b"not a picture").unwrap();
         assert!(set_icon(&a, &fake).is_err());
-        assert!(image::open(a.icon_path()).is_ok(), "a bad file leaves the old icon");
+        assert!(
+            image::open(a.icon_path()).is_ok(),
+            "a bad file leaves the old icon"
+        );
 
         let jpeg = main.join("named-png.png");
         image::RgbImage::from_pixel(64, 64, image::Rgb([0, 128, 0]))
@@ -771,7 +815,10 @@ mod tests {
         init(&main);
         let a = create(&main, "Shaky", Engine::Melon).unwrap();
         record_exit(&main, &a.id, Some("0xC0000005".into()));
-        assert_eq!(find(&main, &a.id).unwrap().crashed.as_deref(), Some("0xC0000005"));
+        assert_eq!(
+            find(&main, &a.id).unwrap().crashed.as_deref(),
+            Some("0xC0000005")
+        );
         assert_eq!(copy(&main, &a.id, "Shaky Copy").unwrap().crashed, None);
         record_exit(&main, &a.id, None);
         assert_eq!(find(&main, &a.id).unwrap().crashed, None);
@@ -788,7 +835,10 @@ mod tests {
         assert!(create(&main, "survival", Engine::Melon).is_err());
         let java = create(&main, "Old Java", Engine::Java).unwrap();
         assert!(java.is_java());
-        assert_eq!(java.java_version.as_deref(), Some(melon_base::home::VERSION));
+        assert_eq!(
+            java.java_version.as_deref(),
+            Some(melon_base::home::VERSION)
+        );
 
         std::fs::write(a.path.join("options.txt"), "x").unwrap();
         set_group(&main, &a.id, "Friends").unwrap();
@@ -799,7 +849,10 @@ mod tests {
         assert_eq!(b.version.as_deref(), Some("0.7.5+mc26.3"));
 
         let renamed = rename(&main, &b.id, "Second").unwrap();
-        assert_eq!((renamed.id.as_str(), renamed.name.as_str()), ("survival-copy", "Second"));
+        assert_eq!(
+            (renamed.id.as_str(), renamed.name.as_str()),
+            ("survival-copy", "Second")
+        );
         assert!(rename(&main, &b.id, "Survival").is_err());
 
         record_play(&main, &a.id, 90);
@@ -822,7 +875,10 @@ mod tests {
         assert_eq!(entry["name"], "Shared One");
         assert_eq!(entry["engine"], "java");
         assert_eq!(entry["java_version"], melon_base::home::VERSION);
-        assert!(entry.get("version").is_none(), "launcher-only fields stay out of it");
+        assert!(
+            entry.get("version").is_none(),
+            "launcher-only fields stay out of it"
+        );
         let _ = std::fs::remove_dir_all(main);
     }
 
@@ -834,17 +890,25 @@ mod tests {
         std::fs::write(a.path.join("saves").join("mine.txt"), "own").unwrap();
         let a = set_shared(&main, &a.id, Kind::Saves, true).unwrap();
         assert!(a.shared.saves);
-        let world = shared::dir(&main, shared::GLOBAL).join("saves").join("world.txt");
+        let world = shared::dir(&main, shared::GLOBAL)
+            .join("saves")
+            .join("world.txt");
         std::fs::write(&world, "shared").unwrap();
         assert!(a.path.join("saves").join("world.txt").is_file());
         assert!(!a.path.join("saves").join("mine.txt").exists());
 
         let a = set_shared(&main, &a.id, Kind::Saves, false).unwrap();
-        assert!(a.path.join("saves").join("mine.txt").is_file(), "own content is back");
+        assert!(
+            a.path.join("saves").join("mine.txt").is_file(),
+            "own content is back"
+        );
 
         set_shared(&main, &a.id, Kind::Saves, true).unwrap();
         delete(&main, &a.id).unwrap();
-        assert!(world.is_file(), "deleting an instance keeps the shared folder");
+        assert!(
+            world.is_file(),
+            "deleting an instance keeps the shared folder"
+        );
         let _ = std::fs::remove_dir_all(main);
     }
 
@@ -865,7 +929,10 @@ mod tests {
         let a = find(&main, &a.id).unwrap();
         assert_eq!(a.shared_folder, "Old versions");
         assert!(shared::is_link(&a.path.join("mods")));
-        assert!(a.path.join("mods").join("m.zip").is_file(), "the link points at the new name");
+        assert!(
+            a.path.join("mods").join("m.zip").is_file(),
+            "the link points at the new name"
+        );
 
         let a = set_shared_folder(&main, &a.id, shared::GLOBAL).unwrap();
         assert_eq!(a.shared_folder, shared::GLOBAL);
