@@ -526,12 +526,18 @@ impl ModPage {
 /// What the mod brings, in words.
 pub(super) fn provides(cx: &Cx, manifest: &Manifest) -> String {
     let p = &manifest.provides;
+    // A module runs as WASM unless `[provides.native]` lists it.
+    let native = p
+        .modules
+        .iter()
+        .filter(|&(side, name)| p.is_native(side, name))
+        .count();
     let parts = [
         (p.assets, "mod.page.provides.assets"),
         (p.datapack, "mod.page.provides.datapack"),
         (p.config, "mod.page.provides.config"),
-        (!p.wasm.is_empty(), "mod.page.provides.wasm"),
-        (p.native.is_some(), "mod.page.provides.native"),
+        (p.modules.iter().count() > native, "mod.page.provides.wasm"),
+        (native > 0, "mod.page.provides.native"),
     ];
     let named: Vec<&str> = parts
         .iter()
