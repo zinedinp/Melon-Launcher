@@ -124,6 +124,9 @@ pub struct Disk {
     pub installed: Vec<String>,
     pub local_binary: bool,
     pub assets_ready: bool,
+    /// Every sound and panorama is there (`prepare::is_complete`): a
+    /// download that stopped half way leaves the game mostly silent.
+    pub assets_complete: bool,
     pub java_jar: bool,
     pub java_runtime: bool,
     pub last_server: Option<String>,
@@ -334,6 +337,9 @@ impl Shell {
             assets_ready: melon_base::home::is_prepared_at(
                 &self.settings.melon_play_assets(&self.home),
             ),
+            assets_complete: melon_base::prepare::is_complete(
+                &self.settings.melon_play_assets(&self.home),
+            ),
             java_jar: java.is_some_and(|i| java_play::locate(&self.home, i).is_some()),
             java_runtime: java.is_some_and(|i| java::resolve(&self.settings, i).is_some()),
             last_server: selected
@@ -354,7 +360,7 @@ impl Shell {
                     busy: false,
                     running: false,
                     account_locked: false,
-                    assets_ready: disk.assets_ready,
+                    assets_ready: disk.assets_ready && disk.assets_complete,
                     latest: latest.as_deref(),
                     installed: &disk.installed,
                     local_binary: disk.local_binary,
@@ -490,7 +496,8 @@ impl Shell {
             busy: status.busy,
             running: status.running.is_some(),
             account_locked: self.account_locked(),
-            assets_ready: self.disk.assets_ready,
+            // Play prepares again first: only the missing objects download.
+            assets_ready: self.disk.assets_ready && self.disk.assets_complete,
             latest: None,
             installed: &self.disk.installed,
             local_binary: self.disk.local_binary,
@@ -527,7 +534,14 @@ impl Shell {
                 let latest = catalog::latest_game();
                 let mut facts = self.facts(status);
                 facts.latest = latest.as_deref();
-                out.push(Action::Install(play::install(&facts), None));
+                // Sounds missing from an earlier prepare: the same jar again,
+                // whose index then fetches only what is missing.
+                let found = self
+                    .disk
+                    .assets_ready
+                    .then(|| prepare_jar(&self.settings.melon_play_assets(&self.home)))
+                    .flatten();
+                out.push(Action::Install(play::install(&facts), found));
             }
             PlayState::Locked(_) => {}
         }
@@ -715,19 +729,31 @@ impl Shell {
         cx.fill(Rect::new(0.0, 0.0, width, TOPBAR_H), theme::BAR);
         cx.fill(Rect::new(0.0, TOPBAR_H - 1.0, width, 1.0), theme::EDGE);
 
+        // The one Play button: Stop while the selected instance's game runs.
         let play = Rect::new(width - PAD - PLAY_W, 6.0, PLAY_W, 24.0);
-        let state = self.play_state(status);
-        let (label, btn) = match &state {
-            PlayState::Start => ("play.start", Btn::PRIMARY.icon(icons::PLAY)),
-            PlayState::Download => ("play.download", Btn::PRIMARY.icon(icons::DOWNLOAD)),
-            PlayState::Update => ("play.update", Btn::PRIMARY.icon(icons::UPDATE)),
-            PlayState::Locked(_) => ("play.locked", Btn::NORMAL.icon(icons::LOCK).enabled(false)),
-        };
-        if cx.button(play, cx.t(label), btn) {
-            self.press_play(&state, None, status, out);
-        }
-        if let PlayState::Locked(why) = &state {
-            cx.tooltip(play, cx.t(why.key()));
+        let running = self
+            .selected()
+            .is_some_and(|i| status.running == Some(i.id.as_str()));
+        if running {
+            if cx.button(play, cx.t("play.stop"), Btn::DANGER.icon(icons::STOP)) {
+                out.push(Action::Stop);
+            }
+        } else {
+            let state = self.play_state(status);
+            let (label, btn) = match &state {
+                PlayState::Start => ("play.start", Btn::PRIMARY.icon(icons::PLAY)),
+                PlayState::Download => ("play.download", Btn::PRIMARY.icon(icons::DOWNLOAD)),
+                PlayState::Update => ("play.update", Btn::PRIMARY.icon(icons::UPDATE)),
+                PlayState::Locked(_) => {
+                    ("play.locked", Btn::NORMAL.icon(icons::LOCK).enabled(false))
+                }
+            };
+            if cx.button(play, cx.t(label), btn) {
+                self.press_play(&state, None, status, out);
+            }
+            if let PlayState::Locked(why) = &state {
+                cx.tooltip(play, cx.t(why.key()));
+            }
         }
 
         let gear = Rect::new(play.x - GAP - 24.0, 6.0, 24.0, 24.0);
@@ -808,19 +834,14 @@ impl Shell {
             theme::DIM,
         );
 
-        let names: Vec<String> = self
-            .accounts
-            .list()
-            .iter()
-            .map(|a| a.username().to_owned())
-            .collect();
-        let count = names.len();
+        let count = self.accounts.list().len();
         let current = self.accounts.selected_index();
-        let manage = cx.t("account.manage").to_owned();
+        let manage = cx.t("account.manage");
+        let accounts = &self.accounts;
+        // The names are read when the list opens, not every frame.
         let picked = cx.dropdown_over("account", rect, true, || {
-            let mut items = names;
-            items.push(manage);
-            (items, current)
+            let names = accounts.list().iter().map(|a| a.username().to_owned());
+            (names.chain([manage.to_owned()]).collect(), current)
         });
         match picked {
             Some(index) if index < count => {
@@ -909,11 +930,17 @@ impl Shell {
             };
             lines.push(InfoLine::new(cx.t(key).to_owned(), theme::WARN));
         }
-        if !self.disk.assets_ready && self.selected().is_some_and(|i| !i.is_java()) {
-            lines.push(InfoLine::new(
-                cx.t("info.assets_missing").to_owned(),
-                theme::WARN,
-            ));
+        if self.selected().is_some_and(|i| !i.is_java()) {
+            let key = if !self.disk.assets_ready {
+                Some("info.assets_missing")
+            } else if !self.disk.assets_complete {
+                Some("info.assets_incomplete")
+            } else {
+                None
+            };
+            if let Some(key) = key {
+                lines.push(InfoLine::new(cx.t(key).to_owned(), theme::WARN));
+            }
         }
         if self.rust_missing() {
             let line = InfoLine::new(cx.t("info.rust_missing").to_owned(), theme::WARN);
@@ -953,7 +980,26 @@ impl Shell {
             return;
         };
         let new_instance = prompt.purpose == Purpose::NewInstance;
-        let (w, h) = (236.0, if new_instance { 112.0 } else { 88.0 });
+        let w = 236f32.min(cx.width() - 16.0);
+        let inner = w - 20.0;
+        let note = if prompt.error {
+            Some(("prompt.invalid", theme::DANGER))
+        } else {
+            match prompt.purpose {
+                Purpose::RenameOffline => Some(("prompt.rename_warning", theme::WARN)),
+                Purpose::GroupInstance => Some(("prompt.group_note", theme::DIM)),
+                _ => None,
+            }
+        };
+        // The note wraps, and the dialog grows with it.
+        let note_h = note.map_or(0.0, |(key, _)| cx.paragraph_height(cx.t(key), inner) + 4.0);
+        let h = 26.0
+            + 22.0
+            + if new_instance { BUTTON_H + 6.0 } else { 0.0 }
+            + note_h
+            + 10.0
+            + BUTTON_H
+            + 10.0;
         let panel = Rect::new(
             ((cx.width() - w) / 2.0).round(),
             ((cx.height() - h) / 2.0).round(),
@@ -972,8 +1018,7 @@ impl Shell {
             Purpose::RenameShared => "prompt.rename_shared",
         };
         let x = panel.x + 10.0;
-        let inner = panel.w - 20.0;
-        cx.text(cx.t(title), x, panel.y + 10.0, theme::TEXT);
+        cx.label(cx.t(title), x, panel.y + 10.0, inner, theme::TEXT);
         let mut y = panel.y + 26.0;
         let event = cx.field(&mut prompt.edit, Rect::new(x, y, inner, 16.0));
         if event.changed {
@@ -998,16 +1043,16 @@ impl Shell {
             }
             y += BUTTON_H + 6.0;
         }
-        if prompt.error {
-            cx.small_label(cx.t("prompt.invalid"), x, y, inner, theme::DANGER);
-        } else if prompt.purpose == Purpose::RenameOffline {
-            cx.small_label(cx.t("prompt.rename_warning"), x, y, inner, theme::WARN);
-        } else if prompt.purpose == Purpose::GroupInstance {
-            cx.small_label(cx.t("prompt.group_note"), x, y, inner, theme::DIM);
+        if let Some((key, color)) = note {
+            cx.paragraph(cx.t(key), x, y, inner, color);
         }
-        let buttons_y = panel.bottom() - 10.0 - BUTTON_H;
-        let ok = Rect::new(panel.right() - 10.0 - 70.0, buttons_y, 70.0, BUTTON_H);
-        let cancel = Rect::new(ok.x - GAP - 70.0, buttons_y, 70.0, BUTTON_H);
+        let [cancel, ok] = cx.buttons_right(
+            panel.right() - 10.0,
+            panel.bottom() - 10.0 - BUTTON_H,
+            inner,
+            70.0,
+            [cx.t("common.cancel"), cx.t("common.ok")],
+        );
         let submit = cx.button(ok, cx.t("common.ok"), Btn::PRIMARY) || event.submitted;
         if cx.button(cancel, cx.t("common.cancel"), Btn::NORMAL) {
             return;
@@ -1079,4 +1124,9 @@ impl Shell {
         self.reload();
         true
     }
+}
+
+/// The jar the assets in `assets` were prepared from, when it is still there.
+fn prepare_jar(assets: &std::path::Path) -> Option<melon_base::prepare::Found> {
+    melon_base::prepare::prepared_jar(assets).map(melon_base::prepare::from_jar)
 }

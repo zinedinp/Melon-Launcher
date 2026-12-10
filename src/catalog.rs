@@ -64,8 +64,9 @@ fn slot() -> &'static Mutex<Slot> {
     CURRENT.get_or_init(Mutex::default)
 }
 
-pub fn current() -> Catalog {
-    slot().lock().map(|s| s.catalog.clone()).unwrap_or_default()
+/// `f` of the catalog in memory, without a copy of it: the window asks every frame.
+fn read<T: Default>(f: impl FnOnce(&Catalog) -> T) -> T {
+    slot().lock().map(|s| f(&s.catalog)).unwrap_or_default()
 }
 
 pub fn source() -> Source {
@@ -80,16 +81,19 @@ fn set(catalog: Catalog, source: Source) {
 
 /// Latest published game version; `None` while no catalog is known.
 pub fn latest_game() -> Option<String> {
-    Some(current().latest.game).filter(|v| !v.is_empty())
+    read(|c| Some(c.latest.game.clone()).filter(|v| !v.is_empty()))
 }
 
 /// Published game versions, newest first.
 pub fn game_versions() -> Vec<String> {
-    let catalog = current();
-    let mut versions: Vec<String> = catalog.game.into_iter().map(|r| r.version).collect();
-    if !catalog.latest.game.is_empty() && !versions.contains(&catalog.latest.game) {
-        versions.push(catalog.latest.game);
-    }
+    let mut versions: Vec<String> = read(|catalog| {
+        let mut versions: Vec<String> = catalog.game.iter().map(|r| r.version.clone()).collect();
+        let latest = &catalog.latest.game;
+        if !latest.is_empty() && !versions.contains(latest) {
+            versions.push(latest.clone());
+        }
+        versions
+    });
     versions.sort_by(|a, b| compare_versions(b, a));
     versions
 }
@@ -105,22 +109,22 @@ fn sha_in(releases: &[Release], version: &str, platform: &str) -> Option<String>
 
 /// SHA-256 of the published game binary for `version` on this platform.
 pub fn game_sha(version: &str, platform: &str) -> Option<String> {
-    sha_in(&current().game, version, platform)
+    read(|c| sha_in(&c.game, version, platform))
 }
 
 /// SHA-256 of the published launcher binary for `version` on this platform.
 pub fn launcher_sha(version: &str, platform: &str) -> Option<String> {
-    sha_in(&current().launcher, version, platform)
+    read(|c| sha_in(&c.launcher, version, platform))
 }
 
 /// Latest published launcher version; `None` while no catalog is known.
 pub fn latest_launcher() -> Option<String> {
-    Some(current().latest.launcher).filter(|v| !v.is_empty())
+    read(|c| Some(c.latest.launcher.clone()).filter(|v| !v.is_empty()))
 }
 
 /// A published launcher version newer than this build.
 pub fn launcher_update() -> Option<String> {
-    let latest = current().latest.launcher;
+    let latest = read(|c| c.latest.launcher.clone());
     (!latest.is_empty()
         && compare_versions(&latest, env!("CARGO_PKG_VERSION")) == std::cmp::Ordering::Greater)
         .then_some(latest)

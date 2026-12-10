@@ -109,35 +109,14 @@ impl Shell {
             self.change_icon(cx, instance);
         }
 
+        // Play and Stop are in the quick bar; the panel offers the last server.
         let running = status.running == Some(instance.id.as_str());
         let state = self.play_state(status);
-        let action_w = 84.0;
-        let action = Rect::new(head.right() - 8.0 - action_w, head.y + 12.0, action_w, 24.0);
-        if running {
-            if cx.button(action, cx.t("play.stop"), Btn::DANGER.icon(icons::STOP)) {
-                out.push(Action::Stop);
-            }
-        } else {
-            let (label, btn) = match &state {
-                PlayState::Start => ("play.start", Btn::PRIMARY.icon(icons::PLAY)),
-                PlayState::Download => ("play.download", Btn::PRIMARY.icon(icons::DOWNLOAD)),
-                PlayState::Update => ("play.update", Btn::PRIMARY.icon(icons::UPDATE)),
-                PlayState::Locked(_) => {
-                    ("play.locked", Btn::NORMAL.icon(icons::LOCK).enabled(false))
-                }
-            };
-            if cx.button(action, cx.t(label), btn) {
-                self.press_play(&state, None, status, out);
-            }
-            if let PlayState::Locked(why) = &state {
-                cx.tooltip(action, cx.t(why.key()));
-            }
-        }
-        let mut right = action.x - GAP;
+        let mut right = head.right() - 8.0;
         if let Some(server) = self.disk.last_server.clone() {
             let label = cx.tf("panel.join", &[&server]);
             let w = (cx.text_width(&label) + 14.0).min(150.0);
-            let join = Rect::new(right - w, action.y, w, 24.0);
+            let join = Rect::new(right - w, head.y + 12.0, w, 24.0);
             if join.x > icon.right() + 90.0 {
                 let enabled = state == PlayState::Start && !running;
                 if cx.button(join, &label, Btn::NORMAL.enabled(enabled)) {

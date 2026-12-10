@@ -10,6 +10,7 @@ use crate::lang::Strings;
 use icons::Icon;
 use melon_base::gfx::TextureId;
 use paint::Painter;
+use std::borrow::Cow;
 
 pub use field::{Key, TextField};
 pub use paint::Rect;
@@ -23,6 +24,8 @@ const GLYPH: f32 = 8.0;
 pub const SMALL: f32 = 0.75;
 pub const BUTTON_H: f32 = 18.0;
 pub const GAP: f32 = 6.0;
+/// Room beside a button's label, both sides together.
+const BUTTON_PAD: f32 = 14.0;
 const POPUP_ROW: f32 = 16.0;
 
 /// The pointer a widget asks for.
@@ -43,6 +46,8 @@ pub struct Input {
     pub double_click: bool,
     /// Wheel notches, up positive.
     pub scroll: f32,
+    /// The left button is down: a grabbed scroll bar follows the pointer.
+    pub held: bool,
     pub keys: Vec<Key>,
 }
 
@@ -128,6 +133,10 @@ struct Open {
     anchor: Rect,
     items: Vec<String>,
     current: Option<usize>,
+    /// How far the list is scrolled, when it is taller than the window.
+    scroll: f32,
+    /// Where its scroll bar is held, while it is dragged.
+    grab: Option<f32>,
 }
 
 impl Popup {
@@ -165,6 +174,8 @@ pub struct Cx<'a, 'u> {
     pub popup: &'a mut Popup,
     clip: Option<Rect>,
     tip: Option<String>,
+    /// A scroll bar took this frame's click: what lies under it was not pressed.
+    click_taken: bool,
 }
 
 impl<'a, 'u> Cx<'a, 'u> {
@@ -184,6 +195,7 @@ impl<'a, 'u> Cx<'a, 'u> {
             popup,
             clip: None,
             tip: None,
+            click_taken: false,
         }
     }
 
@@ -215,7 +227,9 @@ impl<'a, 'u> Cx<'a, 'u> {
 
     /// The left button went down on `rect` this frame.
     pub fn clicked(&self, rect: Rect) -> bool {
-        self.active && self.input.click.is_some_and(|at| self.reachable(rect, at))
+        self.active
+            && !self.click_taken
+            && self.input.click.is_some_and(|at| self.reachable(rect, at))
     }
 
     /// The left button went down somewhere this frame, on this layer.
@@ -250,9 +264,9 @@ impl<'a, 'u> Cx<'a, 'u> {
         self.ui.text_width(text)
     }
 
-    /// `text` cut with `...` to fit `width`.
-    pub fn fit(&self, text: &str, width: f32) -> String {
-        self.ui.ellipsize(text, width.max(8.0))
+    /// `text` cut with `...` to fit `width`; borrowed when it fits whole.
+    pub fn fit<'t>(&self, text: &'t str, width: f32) -> Cow<'t, str> {
+        paint::ellipsize(text, width.max(8.0))
     }
 
     /// Text cut to the width, one line.
@@ -275,11 +289,18 @@ impl<'a, 'u> Cx<'a, 'u> {
 
     /// Text wrapped to the width. Returns the height used.
     pub fn paragraph(&mut self, text: &str, x: f32, y: f32, width: f32, color: Color) -> f32 {
-        let lines = self.ui.wrap(text, width / SMALL);
-        for (i, line) in lines.iter().enumerate() {
-            self.small(line, x, y + i as f32 * LINE * SMALL, color);
-        }
-        lines.len().max(1) as f32 * LINE * SMALL
+        let mut line_y = y;
+        let lines = paint::each_line(text, width / SMALL, |line| {
+            self.ui
+                .text_scaled(line, x.round(), line_y.round(), color, SMALL);
+            line_y += LINE * SMALL;
+        });
+        lines.max(1) as f32 * LINE * SMALL
+    }
+
+    /// The height [`Cx::paragraph`] would use for `text`.
+    pub fn paragraph_height(&self, text: &str, width: f32) -> f32 {
+        paint::each_line(text, width / SMALL, |_| {}).max(1) as f32 * LINE * SMALL
     }
 
     pub fn centered(&mut self, text: &str, rect: Rect, color: Color) {
@@ -373,10 +394,21 @@ impl<'a, 'u> Cx<'a, 'u> {
         } else {
             0.0
         };
+        // A label too long for its button drops to the smaller type before it is cut.
+        let room = rect.w - 6.0 - icon_w - gap;
+        let full_w = self.text_width(label);
+        let scale = if btn.small || full_w > room {
+            SMALL
+        } else {
+            1.0
+        };
+        let cut = full_w * scale > room;
         let full = label;
-        let scale = if btn.small { SMALL } else { 1.0 };
-        let label = self.fit(label, (rect.w - 6.0 - icon_w - gap) / scale);
-        if label != full {
+        let label = match cut {
+            true => self.fit(full, room / scale),
+            false => Cow::Borrowed(full),
+        };
+        if cut {
             self.tooltip(rect, full);
         }
         let label_w = if label.is_empty() {
@@ -396,6 +428,74 @@ impl<'a, 'u> Cx<'a, 'u> {
                 .text_scaled(&label, x.round(), y.round(), text, scale);
         }
         btn.enabled && self.clicked(rect)
+    }
+
+    /// How wide a button must be to show `label` whole, in its normal type.
+    pub fn button_width(&self, label: &str, btn: Btn) -> f32 {
+        let scale = if btn.small { SMALL } else { 1.0 };
+        let icon = btn.icon.map_or(0.0, |icon| {
+            icons::size(icon).0 + if label.is_empty() { 0.0 } else { 4.0 }
+        });
+        (self.text_width(label) * scale + icon + BUTTON_PAD).ceil()
+    }
+
+    /// A dialog's buttons, right-aligned on one line ending at `right`: each as wide as its
+    /// label, and at least `min`. When they would be wider than `room` they share it in
+    /// proportion, so each label shrinks alike (to the small type, which most then fit).
+    /// The rects come in the order of `labels`, left to right.
+    pub fn buttons_right<const N: usize>(
+        &self,
+        right: f32,
+        y: f32,
+        room: f32,
+        min: f32,
+        labels: [&str; N],
+    ) -> [Rect; N] {
+        let gaps = GAP * N.saturating_sub(1) as f32;
+        let mut widths = labels.map(|label| self.button_width(label, Btn::NORMAL).max(min));
+        let total: f32 = widths.iter().sum();
+        if total + gaps > room {
+            let share = (room - gaps).max(0.0) / total;
+            widths = widths.map(|w| (w * share).floor().max(8.0));
+        }
+        let mut x = right - widths.iter().sum::<f32>() - gaps;
+        widths.map(|w| {
+            let rect = Rect::new(x, y, w, BUTTON_H);
+            x += w + GAP;
+            rect
+        })
+    }
+
+    /// Buttons that fill `width` from `x`, each as wide as its label needs and the rest shared
+    /// out; those that do not fit go on the next line. Returns the rects in the order of
+    /// `labels` and the height used.
+    pub fn buttons_flow<const N: usize>(
+        &self,
+        x: f32,
+        y: f32,
+        width: f32,
+        labels: [&str; N],
+    ) -> ([Rect; N], f32) {
+        let needs = labels.map(|label| self.button_width(label, Btn::NORMAL).min(width));
+        let mut rects = [Rect::default(); N];
+        let (mut start, mut line_y) = (0, y);
+        while start < N {
+            let mut end = start + 1;
+            let mut used = needs[start];
+            while end < N && used + GAP + needs[end] <= width {
+                used += GAP + needs[end];
+                end += 1;
+            }
+            let extra = ((width - used) / (end - start) as f32).floor();
+            let mut at = x;
+            for i in start..end {
+                rects[i] = Rect::new(at, line_y, needs[i] + extra, BUTTON_H);
+                at += needs[i] + extra + GAP;
+            }
+            start = end;
+            line_y += BUTTON_H + GAP;
+        }
+        (rects, line_y - GAP - y)
     }
 
     /// A switch. True when it was flipped.
@@ -497,11 +597,15 @@ impl<'a, 'u> Cx<'a, 'u> {
         }
         if enabled && self.clicked(rect) {
             let (items, current) = items();
+            // The current item in view: a third of the way down when the list scrolls.
+            let scroll = current.map_or(0.0, |i| (i as f32 - 3.0).max(0.0) * POPUP_ROW);
             self.popup.open = Some(Open {
                 id,
                 anchor: rect,
                 items,
                 current,
+                scroll,
+                grab: None,
             });
             self.popup.opened_now = true;
         }
@@ -517,7 +621,7 @@ impl<'a, 'u> Cx<'a, 'u> {
     /// A small heading with a rule under it. Returns the y below it.
     pub fn section(&mut self, title: &str, x: f32, y: f32, width: f32) -> f32 {
         let title = title.to_uppercase();
-        let w = self.small(&title, x, y, theme::DIM);
+        let w = self.small(&self.fit(&title, width / SMALL), x, y, theme::DIM);
         self.fill(
             Rect::new(
                 x + w + 5.0,
@@ -586,10 +690,18 @@ impl<'a, 'u> Cx<'a, 'u> {
     pub fn shade(&mut self) {
         let all = Rect::new(0.0, 0.0, self.ui.width, self.ui.height);
         self.fill(all, theme::SHADE);
+        #[cfg(test)]
+        {
+            self.ui.layer += 1;
+        }
     }
 
     /// The open dropdown list and the tooltip: call last, over everything.
     pub fn finish(&mut self) {
+        #[cfg(test)]
+        {
+            self.ui.layer += 1;
+        }
         self.draw_popup();
         if let Some(tip) = self.tip.take() {
             let w = self.text_width(&tip) * SMALL + 8.0;
@@ -603,17 +715,19 @@ impl<'a, 'u> Cx<'a, 'u> {
     }
 
     fn draw_popup(&mut self) {
-        let Some(open) = &self.popup.open else {
+        // Taken out while drawn, so its items need no copy.
+        let Some(mut open) = self.popup.open.take() else {
             return;
         };
-        let rows = open.items.len().max(1) as f32;
         let widest = open
             .items
             .iter()
             .map(|item| self.ui.text_width(item))
             .fold(0.0f32, f32::max);
         let w = open.anchor.w.max(widest + 12.0).min(self.ui.width - 8.0);
-        let h = rows * POPUP_ROW + 2.0;
+        // A list taller than the window scrolls.
+        let full_h = open.items.len().max(1) as f32 * POPUP_ROW + 2.0;
+        let h = full_h.min(self.ui.height - 4.0);
         let below = open.anchor.bottom() + 1.0;
         let y = if below + h <= self.ui.height - 2.0 {
             below
@@ -623,39 +737,124 @@ impl<'a, 'u> Cx<'a, 'u> {
         let x = open.anchor.x.min(self.ui.width - w - 4.0).max(4.0);
         let panel = Rect::new(x, y, w, h);
         let (mouse, click) = (self.input.mouse, self.input.click);
-        let (items, current) = (open.items.clone(), open.current);
+        if panel.contains(mouse.0, mouse.1) {
+            open.scroll -= self.input.scroll * POPUP_ROW * 3.0;
+        }
+        // The list is over everything: its bar reacts though the layer under it does not.
+        let track = inset(panel, 1.0);
+        let active = std::mem::replace(&mut self.active, true);
+        let dragged = drag_bar(self, track, h, full_h, open.scroll, &mut open.grab);
+        self.active = active;
+        if let Some(offset) = dragged {
+            open.scroll = offset;
+        }
+        let bar_taken = std::mem::take(&mut self.click_taken);
+        open.scroll = open.scroll.clamp(0.0, full_h - h).round();
         self.ui
             .fill(Rect::new(x + 2.0, y + 2.0, w, h), [0.0, 0.0, 0.0, 0.35]);
         self.ui.panel(panel, theme::RAISED, theme::FAINT);
+        let rows = inset(panel, 1.0);
+        let outer = self.ui.list.scissor();
+        self.ui.clip(rows);
         let mut picked = None;
-        for (i, item) in items.iter().enumerate() {
-            let row = Rect::new(x + 1.0, y + 1.0 + i as f32 * POPUP_ROW, w - 2.0, POPUP_ROW);
-            let hot = row.contains(mouse.0, mouse.1);
+        let first = (open.scroll / POPUP_ROW) as usize;
+        let shown = (rows.h / POPUP_ROW).ceil() as usize + 1;
+        for (i, item) in open.items.iter().enumerate().skip(first).take(shown) {
+            let row_y = rows.y + i as f32 * POPUP_ROW - open.scroll;
+            let row = Rect::new(rows.x, row_y, rows.w, POPUP_ROW);
+            let hot = row.contains(mouse.0, mouse.1) && rows.contains(mouse.0, mouse.1);
             if hot {
                 self.ui.fill(row, theme::HOVER);
                 self.cursor = CursorKind::Pointer;
             }
-            if current == Some(i) {
+            let current = open.current == Some(i);
+            if current {
                 self.ui
                     .fill(Rect::new(row.x, row.y, 2.0, row.h), theme::ACCENT);
             }
-            let text = self.ui.ellipsize(item, row.w - 10.0);
-            let color = if current == Some(i) {
-                theme::ACCENT
-            } else {
-                theme::TEXT
-            };
+            let text = paint::ellipsize(item, row.w - 10.0);
+            let color = if current { theme::ACCENT } else { theme::TEXT };
             self.ui
                 .text(&text, row.x + 6.0, row.y + (POPUP_ROW - GLYPH) / 2.0, color);
-            if click.is_some_and(|(cx, cy)| row.contains(cx, cy)) {
+            if click.is_some_and(|(cx, cy)| row.contains(cx, cy) && rows.contains(cx, cy)) {
                 picked = Some(i);
             }
         }
-        if click.is_some() && !self.popup.opened_now {
-            let id = self.popup.open.as_ref().map(|open| open.id);
-            self.popup.picked = id.zip(picked);
-            self.popup.open = None;
+        self.ui.list.set_scissor(outer);
+        if full_h > h {
+            let color = bar_color(self, track, open.grab.is_some());
+            self.ui
+                .fill(scroll_bar(track, h, full_h, open.scroll), color);
         }
+        if click.is_some() && !self.popup.opened_now && !bar_taken {
+            self.popup.picked = picked.map(|index| (open.id, index));
+        } else {
+            self.popup.open = Some(open);
+        }
+    }
+}
+
+/// How wide a scroll bar is drawn, and how wide it can be grabbed.
+const BAR_W: f32 = 3.0;
+const BAR_GRAB_W: f32 = 8.0;
+/// A scroll bar is never shorter than this.
+const BAR_MIN_H: f32 = 12.0;
+
+/// A scroll bar over `track` for `content_h` of content in `view_h`, scrolled `offset`.
+fn scroll_bar(track: Rect, view_h: f32, content_h: f32, offset: f32) -> Rect {
+    let bar_h = (track.h * view_h / content_h).max(BAR_MIN_H).min(track.h);
+    let y = track.y + (track.h - bar_h) * offset / (content_h - view_h);
+    Rect::new(track.right() - BAR_W, y.round(), BAR_W, bar_h.round())
+}
+
+/// What the pointer did to a scroll bar this frame: the new offset, if it moved it. A press
+/// on the bar grabs it where it was pressed; one beside it on the track jumps there and
+/// grabs the middle. `grab` keeps where the bar is held while the button stays down.
+fn drag_bar(
+    cx: &mut Cx,
+    track: Rect,
+    view_h: f32,
+    content_h: f32,
+    offset: f32,
+    grab: &mut Option<f32>,
+) -> Option<f32> {
+    let max = content_h - view_h;
+    if max <= 0.0 || !cx.active {
+        *grab = None;
+        return None;
+    }
+    let bar = scroll_bar(track, view_h, content_h, offset);
+    let hit = Rect::new(track.right() - BAR_GRAB_W, track.y, BAR_GRAB_W, track.h);
+    if grab.is_none()
+        && !cx.click_taken
+        && let Some((_, y)) = cx.input.click.filter(|&(x, y)| cx.reachable(hit, (x, y)))
+    {
+        cx.click_taken = true;
+        *grab = Some(if bar.contains(bar.x, y) {
+            y - bar.y
+        } else {
+            bar.h / 2.0
+        });
+    }
+    let held = (*grab)?;
+    if !cx.input.held {
+        *grab = None;
+        return None;
+    }
+    cx.pointer();
+    let travel = (track.h - bar.h).max(1.0);
+    Some(((cx.input.mouse.1 - held - track.y) / travel * max).clamp(0.0, max))
+}
+
+/// The bar's colour: brighter under the pointer and while held.
+fn bar_color(cx: &Cx, track: Rect, held: bool) -> Color {
+    let hit = Rect::new(track.right() - BAR_GRAB_W, track.y, BAR_GRAB_W, track.h);
+    if held {
+        theme::TEXT
+    } else if cx.hot(hit) {
+        theme::DIM
+    } else {
+        theme::FAINT
     }
 }
 
@@ -663,6 +862,8 @@ impl<'a, 'u> Cx<'a, 'u> {
 #[derive(Default)]
 pub struct Scroll {
     offset: f32,
+    /// Where the bar is held, from its top, while it is dragged.
+    grab: Option<f32>,
 }
 
 impl Scroll {
@@ -671,6 +872,9 @@ impl Scroll {
         let max = (content_h - rect.h).max(0.0);
         if cx.hot(rect) && cx.input.scroll != 0.0 {
             self.offset -= cx.input.scroll * 24.0;
+        }
+        if let Some(offset) = drag_bar(cx, rect, rect.h, content_h, self.offset, &mut self.grab) {
+            self.offset = offset;
         }
         self.offset = self.offset.clamp(0.0, max);
         cx.clip(rect);
@@ -683,17 +887,13 @@ impl Scroll {
         if content_h <= rect.h {
             return;
         }
-        let bar_h = (rect.h * rect.h / content_h).max(12.0);
-        let travel = rect.h - bar_h;
-        let y = rect.y + travel * self.offset / (content_h - rect.h);
-        cx.fill(
-            Rect::new(rect.right() - 2.0, y.round(), 2.0, bar_h.round()),
-            theme::FAINT,
-        );
+        let color = bar_color(cx, rect, self.grab.is_some());
+        cx.fill(scroll_bar(rect, rect.h, content_h, self.offset), color);
     }
 
     pub fn reset(&mut self) {
         self.offset = 0.0;
+        self.grab = None;
     }
 }
 

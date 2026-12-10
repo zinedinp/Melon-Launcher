@@ -60,13 +60,16 @@ impl Shell {
         let rows = Rect::new(area.x, area.y, area.w, area.h - 2.0 * BUTTON_H - 4.0 - GAP);
         cx.frame(rows, theme::FIELD, theme::EDGE);
         let inner = super::kit::inset(rows, 1.0);
-        let accounts: Vec<Account> = self.accounts.list().to_vec();
         let selected = self.accounts.selected_index();
-        let content_h = accounts.len() as f32 * ROW_H;
+        let content_h = self.accounts.list().len() as f32 * ROW_H;
         let mut scroll = std::mem::take(&mut self.account_scroll);
         let top = scroll.begin(cx, inner, content_h);
-        for (i, account) in accounts.iter().enumerate() {
+        let mut picked = None;
+        for (i, account) in self.accounts.list().iter().enumerate() {
             let row = Rect::new(inner.x, top + i as f32 * ROW_H, inner.w - 3.0, ROW_H);
+            if row.bottom() < inner.y || row.y > inner.bottom() {
+                continue;
+            }
             let hot = cx.hot(row);
             if selected == Some(i) {
                 cx.fill(row, theme::ACCENT_SOFT);
@@ -86,12 +89,15 @@ impl Shell {
             let (text, color) = self.account_status(cx, account, status);
             cx.small_label(&text, text_x, row.y + 17.0, text_w, color);
             if cx.clicked(row) && selected != Some(i) {
-                if status.busy {
-                    self.notify(cx.t("play.blocked.busy"));
-                } else {
-                    self.accounts.select(i);
-                    self.save_accounts();
-                }
+                picked = Some(i);
+            }
+        }
+        if let Some(i) = picked {
+            if status.busy {
+                self.notify(cx.t("play.blocked.busy"));
+            } else {
+                self.accounts.select(i);
+                self.save_accounts();
             }
         }
         scroll.end(cx, inner, content_h);
@@ -224,8 +230,37 @@ impl Shell {
         y += 24.0 + 8.0;
 
         y = cx.section(cx.t("panel.manage"), x, y, w);
-        let third = ((w - 2.0 * GAP) / 3.0).floor().min(90.0);
-        let rename = Rect::new(x, y, third, BUTTON_H);
+        let lock_key = if meta.locked {
+            "account.unlock"
+        } else {
+            "account.lock"
+        };
+        let what = format!("remove:{}", account.key());
+        let remove_key = if self.confirming(&what) {
+            "manage.delete_sure"
+        } else {
+            "account.remove"
+        };
+        // As wide as the labels need, on as many lines as that takes; the longer of each
+        // pair, so a button does not jump when its label flips.
+        let longer = |a: &'static str, b: &'static str| {
+            let (a, b) = (cx.t(a), cx.t(b));
+            if cx.text_width(a) >= cx.text_width(b) {
+                a
+            } else {
+                b
+            }
+        };
+        let ([rename, lock, remove], used) = cx.buttons_flow(
+            x,
+            y,
+            w.min(300.0),
+            [
+                cx.t("manage.rename"),
+                longer("account.lock", "account.unlock"),
+                longer("account.remove", "manage.delete_sure"),
+            ],
+        );
         let can_rename = !status.busy && !account.is_online();
         if cx.button(
             rename,
@@ -243,12 +278,6 @@ impl Shell {
             Account::Offline { .. } => {}
         }
         let index = self.accounts.selected_index();
-        let lock = Rect::new(x + third + GAP, y, third, BUTTON_H);
-        let lock_key = if meta.locked {
-            "account.unlock"
-        } else {
-            "account.lock"
-        };
         if cx.button(lock, cx.t(lock_key), Btn::NORMAL)
             && let Some(index) = index
         {
@@ -256,13 +285,6 @@ impl Shell {
             self.save_accounts();
         }
         cx.tooltip(lock, cx.t("account.lock_tip"));
-        let what = format!("remove:{}", account.key());
-        let remove_key = if self.confirming(&what) {
-            "manage.delete_sure"
-        } else {
-            "account.remove"
-        };
-        let remove = Rect::new(x + 2.0 * (third + GAP), y, third, BUTTON_H);
         if cx.button(remove, cx.t(remove_key), Btn::DANGER.enabled(!status.busy))
             && self.confirmed(&what)
             && let Some(index) = index
@@ -270,9 +292,9 @@ impl Shell {
             self.accounts.remove(index);
             self.save_accounts();
         }
-        y += BUTTON_H + GAP;
+        y += used + GAP;
         if self.session_of(account, status) == Some(Session::Expired) {
-            let again = Rect::new(x, y, (third * 2.0 + GAP).min(w), BUTTON_H);
+            let again = Rect::new(x, y, (lock.right() - x).min(w), BUTTON_H);
             if cx.button(
                 again,
                 cx.t("account.sign_in_again"),

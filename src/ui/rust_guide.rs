@@ -152,10 +152,17 @@ impl Shell {
             }
             y += height(cx, part);
         }
-        let buttons_y = panel.bottom() - PAD - BUTTON_H;
-        let close = Rect::new(panel.right() - PAD - 60.0, buttons_y, 60.0, BUTTON_H);
-        let again = Rect::new(close.x - GAP - 84.0, buttons_y, 84.0, BUTTON_H);
-        let site = Rect::new(again.x - GAP - 92.0, buttons_y, 92.0, BUTTON_H);
+        let [site, again, close] = cx.buttons_right(
+            panel.right() - PAD,
+            panel.bottom() - PAD - BUTTON_H,
+            inner,
+            60.0,
+            [
+                cx.t("rust.open_site"),
+                cx.t("rust.check_again"),
+                cx.t("common.close"),
+            ],
+        );
         if cx.button(site, cx.t("rust.open_site"), Btn::NORMAL) {
             melon_base::platform::open_url(toolchain::RUSTUP_URL);
         }

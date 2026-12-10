@@ -364,17 +364,19 @@ impl Shell {
             }
         }
         y += 20.0;
+        let [download, rescan] = cx.buttons_right(
+            x + w,
+            y,
+            (w * 0.65).floor(),
+            70.0,
+            [cx.t("java.download"), cx.t("java.rescan")],
+        );
         let found = cx.tf("java.found", &[&runtimes.len().to_string()]);
-        cx.small_label(&found, x, y + 5.0, w - 150.0, theme::DIM);
-        if cx.button(
-            Rect::new(x + w - 70.0, y, 70.0, BUTTON_H),
-            cx.t("java.rescan"),
-            Btn::NORMAL,
-        ) {
+        cx.small_label(&found, x, y + 5.0, download.x - x - GAP, theme::DIM);
+        if cx.button(rescan, cx.t("java.rescan"), Btn::NORMAL) {
             self.rescan_javas();
         }
         // TODO: download a Mojang Java runtime and the vanilla libraries.
-        let download = Rect::new(x + w - 70.0 - GAP - 110.0, y, 110.0, BUTTON_H);
         cx.button(download, cx.t("java.download"), Btn::NORMAL.enabled(false));
         cx.tooltip(download, cx.t("common.soon"));
         y += BUTTON_H + 12.0;
@@ -455,6 +457,7 @@ impl Shell {
         let (key, color) = match (self.disk.assets_ready, stale) {
             (false, _) => ("assets.missing", theme::WARN),
             (true, true) => ("assets.stale", theme::WARN),
+            (true, false) if !self.disk.assets_complete => ("assets.incomplete", theme::WARN),
             (true, false) => ("assets.ready", theme::ACCENT),
         };
         cx.label(
@@ -564,6 +567,16 @@ impl Shell {
         let mut scroll = std::mem::take(&mut self.settings_menu.shared_scroll);
         let top = scroll.begin(cx, inner, content_h);
         let mut removed = None;
+        // The row's three buttons, as wide as their longest label.
+        let bw = [
+            "common.open",
+            "manage.rename",
+            "manage.delete",
+            "manage.delete_sure",
+        ]
+        .iter()
+        .map(|key| cx.button_width(cx.t(key), Btn::NORMAL.small()))
+        .fold(56.0, f32::max);
         for (i, name) in sets.iter().enumerate() {
             let row = Rect::new(
                 inner.x,
@@ -580,7 +593,7 @@ impl Shell {
                 .filter(|instance| instance.shared_folder == *name)
                 .count();
             let global = name == shared::GLOBAL;
-            let buttons_w = 3.0 * 56.0 + 2.0 * 4.0;
+            let buttons_w = 3.0 * bw + 2.0 * 4.0;
             let text_w = row.w - buttons_w - 14.0;
             cx.label(
                 name,
@@ -597,12 +610,15 @@ impl Shell {
                 detail.push_str(cx.t("shared.has_options"));
             }
             cx.small_label(&detail, row.x + 6.0, row.y + 15.0, text_w, theme::DIM);
+            if cx.text_width(&detail) * super::kit::SMALL > text_w {
+                cx.tooltip(Rect::new(row.x, row.y, text_w + 6.0, row.h), &detail);
+            }
 
             let button = |n: f32| {
                 Rect::new(
-                    row.right() - 4.0 - (3.0 - n) * 56.0 - (2.0 - n) * 4.0,
+                    row.right() - 4.0 - (3.0 - n) * bw - (2.0 - n) * 4.0,
                     row.y + 4.0,
-                    56.0,
+                    bw,
                     BUTTON_H,
                 )
             };
@@ -813,5 +829,15 @@ impl Shell {
             y += cx.paragraph(cx.t("advanced.cdn_key_bad"), x, y, w, theme::DANGER) + 4.0;
         }
         cx.paragraph(cx.t("advanced.cdn_note"), x, y, w, theme::DIM);
+    }
+}
+
+#[cfg(test)]
+impl SettingsMenu {
+    pub(super) const TAB_COUNT: usize = TABS.len();
+
+    /// Opens the `index`th tab, for the layout tests.
+    pub(super) fn show_tab(&mut self, index: usize) {
+        self.tab = TABS[index].0;
     }
 }

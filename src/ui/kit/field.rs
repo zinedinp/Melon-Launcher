@@ -226,7 +226,7 @@ impl TextField {
         let y = self.rect.y + (self.rect.h - 8.0) / 2.0;
         if self.chars.is_empty() {
             if !self.focused {
-                let hint = ui.ellipsize(&self.hint, self.rect.w - 8.0);
+                let hint = super::paint::ellipsize(&self.hint, self.rect.w - 8.0);
                 ui.text(&hint, self.text_x(), y, theme::FAINT);
             }
         } else {

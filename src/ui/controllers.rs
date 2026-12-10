@@ -16,13 +16,15 @@ use automatix::{
 };
 
 use super::kit::theme;
-use super::kit::{BUTTON_H, Btn, Cx, Rect};
+use super::kit::{Btn, Cx, Rect, SMALL, Scroll};
 
 const LIST_W: f32 = 190.0;
 const ROW_H: f32 = 34.0;
 const STICK: f32 = 52.0;
 const PAD_W: f32 = 120.0;
 const PAD_H: f32 = 60.0;
+/// The least room the facts keep beside the controller's picture.
+const FACTS_MIN_W: f32 = 120.0;
 /// Light bar colours the LED test cycles through.
 const COLOURS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 80, 255], [255, 255, 255]];
 /// Glyphs and pictures drawn at twice their pixels.
@@ -73,6 +75,13 @@ pub struct PadTest {
     colour: usize,
     /// Why the last test command was refused.
     refused: Option<String>,
+    /// The selected pad's details scroll when the window is too short for them.
+    scroll: Scroll,
+    /// Their height in the last frame.
+    content_h: f32,
+    /// The same for the list of pads.
+    list_scroll: Scroll,
+    list_h: f32,
 }
 
 impl PadTest {
@@ -91,6 +100,10 @@ impl PadTest {
             selected: None,
             colour: 0,
             refused: None,
+            scroll: Scroll::default(),
+            content_h: 0.0,
+            list_scroll: Scroll::default(),
+            list_h: 0.0,
         }
     }
 
@@ -196,77 +209,135 @@ fn origin_key(origin: Origin) -> Option<&'static str> {
     }
 }
 
-/// The page.
+/// The page: the pads on the left, the selected one's details on the right. Both columns
+/// scroll when the window is too short for them, and nothing is wider than its column.
 pub fn page(cx: &mut Cx, page: Rect, test: &mut PadTest, glyphs: &mut Glyphs) {
     test.poll();
-    let (x, y) = (page.x, page.y);
     let Some(hub) = &test.hub else {
         let error = test.error.clone().unwrap_or_default();
         cx.paragraph(
             &cx.tf("controllers.error", &[&error]),
-            x,
-            y,
+            page.x,
+            page.y,
             page.w,
             theme::DANGER,
         );
         return;
     };
     let pads = gamepads(hub);
-    let mut list_y = cx.section(cx.t("controllers.title"), x, y, LIST_W);
+    let list_w = (page.w * 0.36).clamp(120.0, LIST_W).floor();
+    let list = Rect::new(page.x, page.y, list_w, page.h);
+
+    let mut scroll = std::mem::take(&mut test.list_scroll);
+    let top = scroll.begin(cx, list, test.list_h);
+    // Room for the scroll bar on the right.
+    let (x, w) = (list.x, list.w - 6.0);
+    let mut y = cx.section(cx.t("controllers.title"), x, top, w);
     if pads.is_empty() {
         let status = match hub.last_error() {
             Some(error) => cx.tf("controllers.error", &[&error]),
             None => cx.t("controllers.none").to_owned(),
         };
-        list_y += cx.paragraph(&status, x, list_y, LIST_W, theme::DIM) + 8.0;
+        y += cx.paragraph(&status, x, y, w, theme::DIM) + 8.0;
     }
     for pad in &pads {
-        let rect = Rect::new(x, list_y, LIST_W, ROW_H - 4.0);
+        let rect = Rect::new(x, y, w, ROW_H - 4.0);
         let selected = test.selected == Some(pad.id);
         if cx.button(rect, "", Btn::GHOST.selected(selected)) {
             test.selected = Some(pad.id);
         }
-        cx.label(&pad.name, x + 6.0, list_y + 3.0, LIST_W - 12.0, theme::TEXT);
+        if cx.text_width(&pad.name) > w - 12.0 {
+            cx.tooltip(rect, &pad.name);
+        }
+        cx.label(&pad.name, x + 6.0, y + 4.0, w - 12.0, theme::TEXT);
         let family = format!("{:?}", pad.family.unwrap_or(Family::Generic));
         let line = [family, connection(cx, pad)].join(" · ");
-        cx.small_label(&line, x + 6.0, list_y + 16.0, LIST_W - 12.0, theme::DIM);
-        list_y += ROW_H;
+        cx.small_label(&line, x + 6.0, y + 16.0, w - 12.0, theme::DIM);
+        y += ROW_H;
     }
-    list_y += 8.0;
+    y += 4.0;
     // Worst first: what keeps a pad from working, and how to fix it.
     for diagnostic in hub.diagnostics() {
         let color = match diagnostic.severity {
             Severity::Broken => theme::DANGER,
             Severity::Degraded => theme::WARN,
         };
-        list_y += cx.paragraph(&diagnostic.to_string(), x, list_y, LIST_W, color) + 6.0;
+        y += cx.paragraph(&diagnostic.to_string(), x, y, w, color) + 6.0;
     }
+    test.list_h = y - top;
+    scroll.end(cx, list, test.list_h);
+    test.list_scroll = scroll;
 
-    let detail = Rect::new(x + LIST_W + 16.0, y, page.w - LIST_W - 16.0, page.h);
-    if let Some(pad) = test
+    let detail_x = list.right() + 12.0;
+    let detail = Rect::new(detail_x, page.y, page.right() - detail_x, page.h);
+    let Some(pad) = test
         .selected
         .and_then(|id| pads.iter().find(|d| d.id == id))
-    {
-        let state = hub.state(pad.id).unwrap_or_default();
-        let (colour, refused) = details(cx, detail, pad, &state, hub, test.colour, glyphs);
-        test.colour = colour;
-        if let Some(refused) = refused {
-            test.refused = Some(refused.to_string());
+    else {
+        return;
+    };
+    let state = hub.state(pad.id).unwrap_or_default();
+    let mut scroll = std::mem::take(&mut test.scroll);
+    let top = scroll.begin(cx, detail, test.content_h);
+    let inner = Rect::new(detail.x, top, detail.w - 6.0, detail.h);
+    let (colour, refused, mut bottom) = details(cx, inner, pad, &state, hub, test.colour, glyphs);
+    test.colour = colour;
+    if let Some(refused) = refused {
+        test.refused = Some(refused.to_string());
+    }
+    if let Some(refused) = &test.refused {
+        bottom += 6.0 + cx.paragraph(refused, inner.x, bottom + 6.0, inner.w, theme::WARN);
+    }
+    test.content_h = bottom - top;
+    scroll.end(cx, detail, test.content_h);
+    test.scroll = scroll;
+}
+
+/// Places boxes of the given widths left to right from `x`, a line further down when the
+/// next does not fit in `w`; each box's x and its line's y.
+struct Flow {
+    x: f32,
+    w: f32,
+    at: f32,
+    y: f32,
+    /// The tallest box on the line so far.
+    line_h: f32,
+    gap: f32,
+}
+
+impl Flow {
+    fn new(x: f32, y: f32, w: f32, gap: f32) -> Self {
+        Self {
+            x,
+            w,
+            at: x,
+            y,
+            line_h: 0.0,
+            gap,
         }
-        if let Some(refused) = &test.refused {
-            cx.paragraph(
-                refused,
-                detail.x,
-                detail.y + detail.h - 30.0,
-                detail.w,
-                theme::WARN,
-            );
+    }
+
+    /// Where a box `w` by `h` goes.
+    fn place(&mut self, w: f32, h: f32) -> Rect {
+        if self.at > self.x && self.at + w > self.x + self.w {
+            self.y += self.line_h + self.gap;
+            self.at = self.x;
+            self.line_h = 0.0;
         }
+        let rect = Rect::new(self.at, self.y, w.min(self.w), h);
+        self.at += w + self.gap;
+        self.line_h = self.line_h.max(h);
+        rect
+    }
+
+    /// The y below the last line.
+    fn bottom(&self) -> f32 {
+        self.y + self.line_h
     }
 }
 
-/// One pad's facts, live input and tests; the LED colour index after, and
-/// why a test was refused.
+/// One pad's picture, facts, live input and tests; the LED colour index after, why a test
+/// was refused, and the y below them.
 fn details(
     cx: &mut Cx,
     area: Rect,
@@ -275,80 +346,107 @@ fn details(
     hub: &Automatix,
     colour: usize,
     glyphs: &mut Glyphs,
-) -> (usize, Option<CommandError>) {
+) -> (usize, Option<CommandError>, f32) {
     let (x, w) = (area.x, area.w);
     let set = glyph_set(pad);
-    // The controller's picture at the top right.
-    if let Some((texture, [pw, ph])) = Catalog::get().preview(set).and_then(|p| glyphs.get(p)) {
-        let (pw, ph) = (pw * GLYPH_SCALE, ph * GLYPH_SCALE);
-        cx.image(texture, Rect::new(x + w - pw, area.y, pw, ph));
-    }
     let mut y = cx.section(&pad.name, x, area.y, w);
-    let mut facts = vec![format!(
+
+    // The controller's picture to the right of its facts, at twice its pixels where there
+    // is room, else at its own, else not at all.
+    let picture = Catalog::get().preview(set).and_then(|p| glyphs.get(p));
+    let picture = picture.and_then(|(texture, [pw, ph])| {
+        [GLYPH_SCALE, 1.0]
+            .into_iter()
+            .find(|scale| pw * scale + 8.0 + FACTS_MIN_W <= w)
+            .map(|scale| (texture, pw * scale, ph * scale))
+    });
+    let text_w = picture.map_or(w, |(_, pw, _)| w - pw - 8.0);
+    let facts_top = y;
+    let mut facts = format!(
         "{:?} · {:04x}:{:04x}",
         pad.family.unwrap_or(Family::Generic),
         pad.vendor,
         pad.product
-    )];
+    );
     if let Some(key) = origin_key(pad.origin) {
-        facts.push(cx.t(key).to_owned());
+        facts.push_str(" · ");
+        facts.push_str(cx.t(key));
     }
     if pad.mirror_of.is_some() {
-        facts.push(cx.t("controllers.mirror").to_owned());
+        facts.push_str(" · ");
+        facts.push_str(cx.t("controllers.mirror"));
     }
-    cx.small_label(&facts.join(" · "), x, y, w, theme::DIM);
-    y += 14.0;
+    y += cx.paragraph(&facts, x, y, text_w, theme::DIM) + 5.0;
     for (requirement, key) in [
         (Requirement::FULL_3D, "controllers.fit.full"),
         (Requirement::CLASSIC_2D, "controllers.fit.classic"),
         (Requirement::POINTER, "controllers.fit.pointer"),
     ] {
         let (mark, color) = if pad.meets(requirement) {
-            ("✓", theme::ACCENT)
+            ("+", theme::ACCENT)
         } else {
-            ("✗", theme::FAINT)
+            ("-", theme::FAINT)
         };
-        cx.small_label(&format!("{mark} {}", cx.t(key)), x, y, w, color);
-        y += 12.0;
+        // The mark stands out to the left; the text wraps under itself.
+        cx.small(mark, x, y, color);
+        y += cx.paragraph(cx.t(key), x + 7.0, y, text_w - 7.0, color) + 3.0;
+    }
+    if let Some((texture, pw, ph)) = picture {
+        cx.image(texture, Rect::new(x + w - pw, facts_top, pw, ph));
+        y = y.max(facts_top + ph);
     }
     y += 8.0;
 
-    // Sticks, triggers.
+    // Sticks, triggers and the touchpad, on as many lines as the width takes.
+    let mut flow = Flow::new(x, y, w, 12.0);
+    let sticks = flow.place(2.0 * STICK + 12.0, STICK);
     for (i, (ax, ay)) in [(Axis::LeftX, Axis::LeftY), (Axis::RightX, Axis::RightY)]
         .into_iter()
         .enumerate()
     {
-        let left = x + i as f32 * (STICK + 12.0);
-        let rect = Rect::new(left, y, STICK, STICK);
-        cx.frame(rect, theme::FIELD, theme::EDGE);
+        let left = sticks.x + i as f32 * (STICK + 12.0);
+        cx.frame(
+            Rect::new(left, sticks.y, STICK, STICK),
+            theme::FIELD,
+            theme::EDGE,
+        );
         let dot_x = left + (state.axis(ax) + 1.0) / 2.0 * (STICK - 6.0);
-        let dot_y = y + (state.axis(ay) + 1.0) / 2.0 * (STICK - 6.0);
+        let dot_y = sticks.y + (state.axis(ay) + 1.0) / 2.0 * (STICK - 6.0);
         cx.fill(Rect::new(dot_x, dot_y, 6.0, 6.0), theme::ACCENT);
     }
+    let triggers = flow.place(28.0, STICK);
     for (i, axis) in [Axis::LeftTrigger, Axis::RightTrigger]
         .into_iter()
         .enumerate()
     {
-        let left = x + 2.0 * (STICK + 12.0) + i as f32 * 18.0;
-        cx.frame(Rect::new(left, y, 10.0, STICK), theme::FIELD, theme::EDGE);
+        let left = triggers.x + i as f32 * 18.0;
+        cx.frame(
+            Rect::new(left, triggers.y, 10.0, STICK),
+            theme::FIELD,
+            theme::EDGE,
+        );
         let h = state.axis(axis) * STICK;
-        cx.fill(Rect::new(left, y + STICK - h, 10.0, h), theme::ACCENT);
+        cx.fill(
+            Rect::new(left, triggers.y + STICK - h, 10.0, h),
+            theme::ACCENT,
+        );
     }
-    // The touchpad and its fingers.
     if pad.controls.contains(Controls::TOUCHPAD) {
-        let left = x + 2.0 * (STICK + 12.0) + 44.0;
-        cx.frame(Rect::new(left, y, PAD_W, PAD_H), theme::FIELD, theme::EDGE);
+        // Narrower windows get a narrower pad, never one wider than the column.
+        let pad_w = PAD_W.min(w);
+        let touch = flow.place(pad_w, PAD_H);
+        cx.frame(touch, theme::FIELD, theme::EDGE);
         for finger in state.fingers.iter().filter(|f| f.down) {
-            let fx = left + finger.x * (PAD_W - 6.0);
-            let fy = y + finger.y * (PAD_H - 6.0);
+            let fx = touch.x + finger.x * (touch.w - 6.0);
+            let fy = touch.y + finger.y * (PAD_H - 6.0);
             cx.fill(Rect::new(fx, fy, 6.0, 6.0), theme::WARN);
         }
     }
-    y += STICK.max(PAD_H) + 10.0;
+    y = flow.bottom() + 10.0;
 
     // Buttons the pad has, on their glyphs (else named), lit while held.
-    let row = 16.0 * GLYPH_SCALE + 6.0;
-    let mut bx = x;
+    let cell_h = 16.0 * GLYPH_SCALE + 2.0;
+    let mut flow = Flow::new(x, y, w, 4.0);
     for button in Button::ALL {
         if !pad.controls.contains(Controls::button(button)) {
             continue;
@@ -357,33 +455,29 @@ fn details(
             .button(set, button.name(), Size::Large)
             .and_then(|path| glyphs.get(path));
         let text = label(pad.family, button);
-        let bw = glyph.map_or(cx.text_width(text) + 10.0, |(_, [gw, _])| {
+        let bw = glyph.map_or(cx.text_width(text) * SMALL + 10.0, |(_, [gw, _])| {
             gw * GLYPH_SCALE + 6.0
         });
-        if bx + bw > x + w {
-            bx = x;
-            y += row;
-        }
+        let cell = flow.place(bw, cell_h);
         let fill = if state.held(button) {
             theme::ACCENT_FILL
         } else {
             theme::RAISED
         };
-        let cell = Rect::new(bx, y, bw, row - 4.0);
         cx.frame(cell, fill, theme::EDGE);
         match glyph {
             Some((texture, [gw, gh])) => {
                 let (gw, gh) = (gw * GLYPH_SCALE, gh * GLYPH_SCALE);
-                let gy = y + ((cell.h - gh) / 2.0).floor();
-                cx.image(texture, Rect::new(bx + 3.0, gy, gw, gh));
+                let gy = cell.y + ((cell.h - gh) / 2.0).floor();
+                cx.image(texture, Rect::new(cell.x + 3.0, gy, gw, gh));
             }
             None => {
-                cx.small(text, bx + 5.0, y + (cell.h - 10.0) / 2.0, theme::TEXT);
+                let ty = cell.y + ((cell.h - 6.0) / 2.0).floor();
+                cx.small(text, cell.x + 5.0, ty, theme::TEXT);
             }
         }
-        bx += bw + 4.0;
     }
-    y += row + 6.0;
+    y = flow.bottom() + 8.0;
 
     if pad
         .controls
@@ -392,39 +486,45 @@ fn details(
         let [gx, gy, gz] = state.gyro;
         let [ax, ay, az] = state.accel;
         let text = format!("gyro {gx:+.2} {gy:+.2} {gz:+.2}   accel {ax:+.1} {ay:+.1} {az:+.1}");
-        cx.small_label(&text, x, y, w, theme::DIM);
-        y += 16.0;
+        y += cx.paragraph(&text, x, y, w, theme::DIM) + 8.0;
     }
 
-    // Tests.
+    // Tests, on as many lines as their labels need.
     let mut colour = colour;
-    let mut bx = x;
-    let mut test = |cx: &mut Cx, key: &'static str, enabled: bool| {
-        let text = cx.t(key);
-        let bw = cx.text_width(text) + 16.0;
-        let clicked = cx.button(
-            Rect::new(bx, y, bw, BUTTON_H),
-            text,
-            Btn::NORMAL.enabled(enabled),
-        );
-        bx += bw + 6.0;
-        clicked
+    let ([rumble, trigger, led], used) = cx.buttons_flow(
+        x,
+        y,
+        w,
+        [
+            cx.t("controllers.rumble"),
+            cx.t("controllers.trigger_rumble"),
+            cx.t("controllers.led"),
+        ],
+    );
+    let test = |cx: &mut Cx, rect: Rect, key: &'static str, enabled: bool| {
+        cx.button(rect, cx.t(key), Btn::NORMAL.enabled(enabled))
     };
     let second = Duration::from_millis(600);
     let mut result = Ok(());
-    if test(cx, "controllers.rumble", pad.caps.contains(Caps::RUMBLE)) {
+    if test(
+        cx,
+        rumble,
+        "controllers.rumble",
+        pad.caps.contains(Caps::RUMBLE),
+    ) {
         result = hub.rumble(pad.id, 0.8, 0.8, second);
     }
     if test(
         cx,
+        trigger,
         "controllers.trigger_rumble",
         pad.caps.contains(Caps::TRIGGER_RUMBLE),
     ) {
         result = hub.trigger_rumble(pad.id, 0.8, 0.8, second);
     }
-    if test(cx, "controllers.led", pad.caps.contains(Caps::RGB_LED)) {
+    if test(cx, led, "controllers.led", pad.caps.contains(Caps::RGB_LED)) {
         colour = (colour + 1) % COLOURS.len();
         result = hub.set_led(pad.id, COLOURS[colour]);
     }
-    (colour, result.err())
+    (colour, result.err(), y + used)
 }

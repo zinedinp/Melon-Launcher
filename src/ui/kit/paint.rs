@@ -1,8 +1,10 @@
 //! Drawing: rectangles, images and the 8x8 pixel font, into the renderer's list of quads.
 
+use image::{Rgba, RgbaImage};
 use melon_base::gfx::TextureId;
 use melon_base::gfx::ascii8::{self, ATLAS, CELL, COLS};
-use melon_base::gfx::quad::DrawList;
+use melon_base::gfx::quad::{DrawList, Program};
+use std::borrow::Cow;
 
 /// A widget's area in GUI pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -35,10 +37,20 @@ impl Rect {
 /// The textures every frame draws with.
 #[derive(Clone, Copy)]
 pub struct Textures {
-    /// 1x1 white, for plain rectangles.
+    /// White at UV (0, 0), for plain rectangles: the font's [`atlas`], so fills and text
+    /// share a draw call.
     pub white: TextureId,
-    /// The font's glyphs ([`ascii8::atlas`]).
+    /// The font's glyphs ([`atlas`]).
     pub font: TextureId,
+}
+
+/// The font's glyphs ([`ascii8::atlas`]) with one white texel at (0, 0), in the cell of
+/// code point 0, which no text draws. Fills sample it, so a frame of panels and labels is
+/// a handful of draw calls instead of one per switch between a fill and a line of text.
+pub fn atlas() -> RgbaImage {
+    let mut atlas = ascii8::atlas();
+    atlas.put_pixel(0, 0, Rgba([255; 4]));
+    atlas
 }
 
 /// How far a character moves the pen.
@@ -68,35 +80,74 @@ pub fn text_width(text: &str) -> f32 {
 /// `text` broken at spaces into lines at most `max_width` wide.
 pub fn wrap(text: &str, max_width: f32) -> Vec<String> {
     let mut lines = Vec::new();
+    each_line(text, max_width, |line| lines.push(line.to_owned()));
+    lines
+}
+
+/// [`wrap`] without the copies: `f` gets each line, a slice of `text`, in order. Returns
+/// how many there were. A word too long for a line is broken where it reaches the edge.
+pub fn each_line(text: &str, max_width: f32, mut f: impl FnMut(&str)) -> usize {
+    let space = advance(' ');
+    let mut count = 0;
+    let mut emit = |line: &str| {
+        f(line);
+        count += 1;
+    };
     for paragraph in text.split('\n') {
-        let mut line = String::new();
+        // The line so far is `paragraph[start..end]`, `width` wide.
+        let (mut start, mut end, mut width) = (0, 0, 0.0);
+        let mut at = 0;
         for word in paragraph.split(' ') {
-            let candidate = if line.is_empty() {
-                word.to_owned()
+            let word_w = text_width(word);
+            if at == start {
+                width = word_w;
+            } else if width + space + word_w <= max_width {
+                width += space + word_w;
             } else {
-                format!("{line} {word}")
-            };
-            if text_width(&candidate) <= max_width || line.is_empty() {
-                line = candidate;
-            } else {
-                lines.push(std::mem::replace(&mut line, word.to_owned()));
+                emit(&paragraph[start..end]);
+                (start, width) = (at, word_w);
             }
-            while text_width(&line) > max_width && line.chars().count() > 1 {
-                let mut head = String::new();
-                for c in line.chars() {
-                    if text_width(&head) + advance(c) > max_width && !head.is_empty() {
+            end = at + word.len();
+            at = end + 1;
+            while width > max_width && paragraph[start..end].chars().nth(1).is_some() {
+                let mut cut = start;
+                let mut cut_w = 0.0;
+                for (i, c) in paragraph[start..end].char_indices() {
+                    if cut > start && cut_w + advance(c) > max_width {
                         break;
                     }
-                    head.push(c);
+                    cut_w += advance(c);
+                    cut = start + i + c.len_utf8();
                 }
-                let rest = line[head.len()..].to_owned();
-                lines.push(head);
-                line = rest;
+                emit(&paragraph[start..cut]);
+                start = cut;
+                width -= cut_w;
             }
         }
-        lines.push(line);
+        emit(&paragraph[start..end]);
     }
-    lines
+    count
+}
+
+/// `text` cut with `...` so its width is at most `max_width`; borrowed when it fits.
+pub fn ellipsize(text: &str, max_width: f32) -> Cow<'_, str> {
+    if text_width(text) <= max_width {
+        return Cow::Borrowed(text);
+    }
+    let dots = "...";
+    let dots_width = text_width(dots);
+    if max_width <= dots_width {
+        return Cow::Borrowed(dots);
+    }
+    let mut width = dots_width;
+    let end = text
+        .char_indices()
+        .find(|&(_, c)| {
+            width += advance(c);
+            width > max_width
+        })
+        .map_or(text.len(), |(at, _)| at);
+    Cow::Owned(format!("{}{dots}", &text[..end]))
 }
 
 /// `text` with its middle cut to `...`: the end keeps about 60 % of the room.
@@ -164,6 +215,19 @@ pub fn wrap_path(text: &str, max_width: f32) -> Vec<String> {
     lines
 }
 
+/// A line of text drawn in a frame, for the layout tests.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub struct TextRun {
+    pub text: String,
+    pub rect: Rect,
+    /// The clip in force when it was drawn.
+    pub clip: Option<Rect>,
+    /// Raised by everything drawn over the window (a shade, a popup): runs only collide
+    /// with runs of their own layer.
+    pub layer: u32,
+}
+
 /// What a frame draws with.
 pub struct Painter<'a> {
     pub list: &'a mut DrawList,
@@ -171,15 +235,26 @@ pub struct Painter<'a> {
     /// The window's size in GUI pixels.
     pub width: f32,
     pub height: f32,
+    #[cfg(test)]
+    pub runs: Vec<TextRun>,
+    #[cfg(test)]
+    pub layer: u32,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(list: &'a mut DrawList, textures: Textures, size: (f32, f32)) -> Self {
+        // One program for fills, glyphs and pictures: without a resource pack they are
+        // the same shader, and calls only merge within a program.
+        list.set_program(Program::Text);
         Self {
             list,
             textures,
             width: size.0,
             height: size.1,
+            #[cfg(test)]
+            runs: Vec::new(),
+            #[cfg(test)]
+            layer: 0,
         }
     }
 
@@ -228,7 +303,18 @@ impl<'a> Painter<'a> {
     pub fn text(&mut self, text: &str, x: f32, y: f32, color: [f32; 4]) -> f32 {
         let shadow = [color[0] * 0.25, color[1] * 0.25, color[2] * 0.25, color[3]];
         self.glyphs(text, x + 1.0, y + 1.0, shadow);
-        self.glyphs(text, x, y, color)
+        let width = self.glyphs(text, x, y, color);
+        #[cfg(test)]
+        self.runs.push(TextRun {
+            text: text.to_owned(),
+            rect: Rect::new(x, y, width, 8.0),
+            clip: self
+                .list
+                .scissor()
+                .map(|[x, y, w, h]| Rect::new(x, y, w, h)),
+            layer: self.layer,
+        });
+        width
     }
 
     /// [`Self::text`] scaled about its top-left.
@@ -239,30 +325,12 @@ impl<'a> Painter<'a> {
         let start = self.list.vertices_len();
         let width = self.text(text, x / scale, y / scale, color);
         self.list.scale_since(start, scale);
+        #[cfg(test)]
+        if let Some(run) = self.runs.last_mut() {
+            let r = run.rect;
+            run.rect = Rect::new(r.x * scale, r.y * scale, r.w * scale, r.h * scale);
+        }
         width * scale
-    }
-
-    /// `text` cut with `...` so its width is at most `max_width`.
-    pub fn ellipsize(&self, text: &str, max_width: f32) -> String {
-        if text_width(text) <= max_width {
-            return text.to_owned();
-        }
-        let dots = "...";
-        let dots_width = text_width(dots);
-        if max_width <= dots_width {
-            return dots.to_owned();
-        }
-        let mut out = String::new();
-        let mut width = 0.0;
-        for c in text.chars() {
-            if width + advance(c) + dots_width > max_width {
-                break;
-            }
-            width += advance(c);
-            out.push(c);
-        }
-        out.push_str(dots);
-        out
     }
 
     /// `text` with its middle cut to `...`, so both ends of a URL or path stay.

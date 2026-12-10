@@ -15,5 +15,7 @@ mod provider_login;
 mod rust_guide;
 mod settings_menu;
 pub mod shell;
+#[cfg(test)]
+mod snapshot;
 mod textures;
 mod welcome;

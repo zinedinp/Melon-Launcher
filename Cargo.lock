@@ -147,7 +147,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "89ab3118e6b223b93d4eb4648dd258d7fc42defa06f32d4fb8e46b4ac1a7259c"
 dependencies = [
  "crossbeam-queue",
- "miraculix 0.8.4",
+ "miraculix",
  "sdl3-sys",
 ]
 
@@ -1240,9 +1240,9 @@ dependencies = [
 
 [[package]]
 name = "keinbonus"
-version = "0.1.3"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ca9526f436cef3eef3b7eb41074e4c18717fe220e30485d311aba24561903df"
+checksum = "8476f850421a8aaf563ed3f9abf6cfb6394af3a556ca57e5c29725876a75eb83"
 dependencies = [
  "libm",
 ]
@@ -1328,18 +1328,18 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "majestix-core"
-version = "0.4.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6ed01a6facffe59ae81be3f6011bd20cee0f61d29a19360a069ddc1ce9e0223"
+checksum = "c0f01323adce7aeb4e56ca43b3c886053978a39012dbab333f5259bc49cbc924"
 dependencies = [
  "numerobis",
 ]
 
 [[package]]
 name = "majestix-gl"
-version = "0.4.2"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bf57e1d0c41aecede0bf227240493a4a9559081e5dc079fc73d52eb6e4b71fb"
+checksum = "ae9f60fa1c84be982b7e7d75cd9082aaf2dba4646e15a599554daeacfc010ba2"
 dependencies = [
  "glow",
  "majestix-core",
@@ -1348,9 +1348,9 @@ dependencies = [
 
 [[package]]
 name = "majestix-vk"
-version = "0.8.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64a444bb34a0250031788af305f2daaf5ad75aba81cbe56bc4241b267c42697d"
+checksum = "e2125ee0c589cc16ff740ceda22b21665bbdb13b64333584744c950a308e810c"
 dependencies = [
  "ash",
  "ash-window",
@@ -1386,7 +1386,7 @@ dependencies = [
 [[package]]
 name = "melon-base"
 version = "0.1.2"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#a2c84842858a0a7fc6de5950c901d523d0f14dd1"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#cf7740fd21b81b142d287ba144e7d2077a387012"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1396,7 +1396,7 @@ dependencies = [
  "majestix-core",
  "majestix-gl",
  "majestix-vk",
- "miraculix 0.7.2",
+ "miraculix",
  "numerobis",
  "open",
  "raw-window-handle",
@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "melon-launcher"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "anyhow",
  "automatix",
@@ -1437,11 +1437,11 @@ dependencies = [
 
 [[package]]
 name = "melon-services"
-version = "0.14.2+mc26.3"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#a2c84842858a0a7fc6de5950c901d523d0f14dd1"
+version = "0.15.0+mc26.3"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#cf7740fd21b81b142d287ba144e7d2077a387012"
 dependencies = [
  "melon-base",
- "miraculix 0.7.2",
+ "miraculix",
  "serde",
  "serde_json",
  "ureq",
@@ -1499,17 +1499,6 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
-]
-
-[[package]]
-name = "miraculix"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c694162e7d013a45f0f7d6457d299059b181b49df3d3f80883443f28c430acc1"
-dependencies = [
- "libc",
- "raw-cpuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1623,13 +1612,13 @@ dependencies = [
 
 [[package]]
 name = "numerobis"
-version = "0.9.1"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "899866b350297e7492aeefa86e4acdef42cb3c09ffdf680783ef1d68e34ef140"
+checksum = "086669073df82be53611e74afcf730ac9e24d68eb19bc4010fc711240312fbc8"
 dependencies = [
  "keinbonus",
  "libc",
- "miraculix 0.7.2",
+ "miraculix",
 ]
 
 [[package]]

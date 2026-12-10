@@ -337,3 +337,14 @@ impl Shell {
         (y + BUTTON_H, next || skipped)
     }
 }
+
+#[cfg(test)]
+impl Welcome {
+    /// Moves on to the account step, for the layout tests.
+    pub(super) fn at_account_step(mut self) -> Self {
+        self.step = Step::Account;
+        // No account added yet, whatever the folder holds.
+        self.accounts_before = usize::MAX;
+        self
+    }
+}

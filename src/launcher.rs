@@ -11,15 +11,15 @@ use crate::store::instances::{self, Instance};
 use crate::store::settings::Settings;
 use crate::store::shared;
 use crate::ui::heads::Heads;
-use crate::ui::kit::paint::{Painter, Textures};
+use crate::ui::kit::paint::{self, Painter, Textures};
 use crate::ui::kit::{CursorKind, Cx, Input, Key, Popup, theme};
 use crate::ui::login::LoginFlow;
 use crate::ui::overlay::{self, Choice, CrashReport, ModProblems, ProblemsChoice, Progress};
 use crate::ui::shell::{Action, PlayRequest, Shell, Status};
 use melon_base::auth;
 use melon_base::diagnose::{self, Environment};
+use melon_base::gfx::Renderer2d;
 use melon_base::gfx::quad::DrawList;
-use melon_base::gfx::{Renderer2d, ascii8};
 use melon_base::home;
 use melon_base::prepare::{self, Found};
 use std::collections::VecDeque;
@@ -40,9 +40,19 @@ use winit::window::{CursorIcon, Window, WindowId};
 /// The window, in logical pixels.
 const WINDOW_SIZE: (f64, f64) = (1280.0, 720.0);
 const MIN_WINDOW_SIZE: (f64, f64) = (1040.0, 600.0);
-/// GUI pixels per logical pixel.
+/// GUI pixels per logical pixel, where the window has room for it.
 const GUI_SCALE: f64 = 2.0;
+/// The least room the layout gets, in GUI pixels: the smallest window at [`GUI_SCALE`].
+pub const MIN_GUI: (f32, f32) = (
+    (MIN_WINDOW_SIZE.0 / GUI_SCALE) as f32,
+    (MIN_WINDOW_SIZE.1 / GUI_SCALE) as f32,
+);
 const FRAME_TIME: Duration = Duration::from_nanos(1_000_000_000 / 60);
+/// Between frames while nothing happens: the window still takes in what background work
+/// brought (a login, a face, search results) and blinks the caret, at 4 frames a second.
+const IDLE_FRAME_TIME: Duration = Duration::from_millis(250);
+/// How long after the last input the window keeps drawing at full rate.
+const ACTIVE_FOR: Duration = Duration::from_secs(2);
 /// How often to check whether the game process has exited.
 const GAME_POLL: Duration = Duration::from_millis(100);
 /// One wheel notch in pixels, for touchpads that report pixels.
@@ -51,6 +61,17 @@ const PIXELS_PER_NOTCH: f64 = 20.0;
 const KEPT_LINES: usize = 64;
 /// Two presses this close in time and place are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// Physical pixels per GUI pixel: [`GUI_SCALE`] at the display's scale, in whole pixels so
+/// the font stays sharp, but never so many that the layout gets less than [`MIN_GUI`]. At
+/// 125 % a rounded-up 3 would leave a 1040 px window 433 GUI pixels wide.
+fn gui_scale(scale_factor: f64, physical: (u32, u32)) -> f32 {
+    let wanted = (GUI_SCALE * scale_factor).round().max(1.0);
+    let fits = (f64::from(physical.0) / f64::from(MIN_GUI.0))
+        .min(f64::from(physical.1) / f64::from(MIN_GUI.1))
+        .floor();
+    wanted.min(fits).max(1.0) as f32
+}
 
 struct RunningState {
     renderer: Renderer2d,
@@ -76,6 +97,10 @@ struct RunningState {
     draw_list: DrawList,
     /// When the next frame may start.
     next_frame: Instant,
+    /// When the last frame started.
+    last_frame: Instant,
+    /// Full frame rate until then: the user is doing something.
+    active_until: Instant,
 }
 
 /// A Java instance's assets, or a Melon instance's mods, being readied before it starts.
@@ -95,7 +120,8 @@ struct InstallJob {
 impl RunningState {
     /// Physical pixels per GUI pixel.
     fn scale(&self) -> f32 {
-        (GUI_SCALE * self.window.scale_factor()).round().max(1.0) as f32
+        let size = self.window.inner_size();
+        gui_scale(self.window.scale_factor(), (size.width, size.height))
     }
 
     /// The window's size in GUI pixels.
@@ -121,6 +147,22 @@ impl RunningState {
 
     fn busy(&self) -> bool {
         self.login.is_busy() || self.prepare_job.is_some() || self.install_job.is_some()
+    }
+
+    /// How long until the frame after one starting `now`.
+    fn frame_time(&self, now: Instant) -> Duration {
+        if now < self.active_until || self.busy() || self.progress.is_some() {
+            FRAME_TIME
+        } else {
+            IDLE_FRAME_TIME
+        }
+    }
+
+    /// Something happened: draw it in the next full-rate frame, and keep that rate a while.
+    fn wake(&mut self) {
+        let now = Instant::now();
+        self.active_until = now + ACTIVE_FOR;
+        self.next_frame = self.next_frame.min(self.last_frame + FRAME_TIME);
     }
 
     fn set_language(&mut self, home: &Path) {
@@ -224,18 +266,9 @@ impl RunningState {
                         bytes: None,
                     });
                 };
-                match found {
-                    Some(found) if found.asset_index.is_some() => {
-                        prepare::extract_into(found, &extract, &log)
-                    }
-                    // A jar with no asset index beside it: the index and its
-                    // objects from Mojang into the cache (only what is
-                    // missing), else what the cache already holds. The jar
-                    // alone has 1x1 placeholder panoramas and lacks most
-                    // sounds.
-                    Some(found) => prepare::from_path_in(&home, &found.jar, &extract, &log),
-                    None => prepare::from_local(&home, &extract, &log),
-                }?;
+                // Checked against Mojang's hashes; what the jar lacks (sounds,
+                // languages, panoramas) from launchers here, else Mojang.
+                prepare::gather(&home, &extract, found, &log)?;
             }
             if let Some(version) = &install.version {
                 cdn::fetch_game(&home, version, &|progress| {
@@ -785,10 +818,8 @@ impl App {
         )?;
         window.set_ime_allowed(true);
         let mut renderer = Renderer2d::new(&window, self.validation)?;
-        let textures = Textures {
-            white: renderer.white_texture(),
-            font: renderer.load_texture(&ascii8::atlas())?,
-        };
+        let font = renderer.load_texture(&paint::atlas())?;
+        let textures = Textures { white: font, font };
         let home = self.home.as_path();
         let shell = Shell::new(home);
 
@@ -812,6 +843,8 @@ impl App {
             modifiers: ModifiersState::empty(),
             draw_list: DrawList::new(),
             next_frame: Instant::now(),
+            last_frame: Instant::now(),
+            active_until: Instant::now() + ACTIVE_FOR,
         };
         if let Some(finished) = self.finished.take() {
             state.game_ended(finished);
@@ -1050,7 +1083,9 @@ impl App {
         if let Err(e) = state.renderer.render(&state.draw_list, size, theme::BG) {
             eprintln!("render: {e:#}");
         }
-        state.next_frame = Instant::now() + FRAME_TIME;
+        let now = Instant::now();
+        state.last_frame = now;
+        state.next_frame = now + state.frame_time(now);
         self.apply(event_loop, actions);
     }
 }
@@ -1102,6 +1137,9 @@ impl ApplicationHandler for App {
         if state.window.id() != window_id {
             return;
         }
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            state.wake();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -1127,7 +1165,15 @@ impl ApplicationHandler for App {
                 });
                 state.last_press = (!state.input.double_click).then_some((now, (x, y)));
                 state.input.click = Some((x, y));
+                state.input.held = true;
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => state.input.held = false,
+            // Another window took over: nothing stays grabbed.
+            WindowEvent::Focused(false) => state.input.held = false,
             WindowEvent::MouseWheel { delta, .. } => {
                 let notches = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
@@ -1205,6 +1251,30 @@ pub fn run(validation: bool) -> anyhow::Result<()> {
     };
     event_loop.run_app(&mut app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    #[test]
+    fn the_layout_never_gets_less_room_than_the_smallest_window() {
+        // 125 %: 2.5 rounds to 3, which would leave a 1040 px window 433 GUI pixels wide.
+        assert_eq!(gui_scale(1.25, (1300, 750)), 2.0);
+        assert_eq!(gui_scale(1.0, (1040, 600)), 2.0);
+        assert_eq!(gui_scale(1.0, (1920, 1080)), 2.0);
+        assert_eq!(gui_scale(2.0, (2080, 1200)), 4.0);
+        assert_eq!(gui_scale(1.5, (1560, 900)), 3.0);
+        assert_eq!(gui_scale(1.0, (400, 300)), 1.0);
+        for (factor, size) in [
+            (1.25, (1300, 750)),
+            (1.75, (1820, 1050)),
+            (1.5, (1560, 900)),
+        ] {
+            let scale = gui_scale(factor, size);
+            assert!(size.0 as f32 / scale >= MIN_GUI.0 && size.1 as f32 / scale >= MIN_GUI.1);
+        }
+    }
 }
 
 #[cfg(all(test, windows))]

@@ -2,7 +2,7 @@
 //! that speaks the authlib-injector API.
 
 use super::kit::theme;
-use super::kit::{BUTTON_H, Btn, Cx, GAP, Rect, TextField};
+use super::kit::{BUTTON_H, Btn, Cx, Rect, TextField};
 use melon_base::auth::accounts::AltAccount;
 use melon_base::auth::alt_sessions::{self, PRESETS, Provider};
 use melon_base::auth::{self, LoginEvent, LoginHandle, PendingLogin};
@@ -314,14 +314,18 @@ impl ProviderDialog {
         }
         self.height = (y - rect.y + 8.0 + BUTTON_H + PAD).round();
 
-        let buttons_y = rect.bottom() - PAD - BUTTON_H;
-        let ok = Rect::new(rect.right() - PAD - 100.0, buttons_y, 100.0, BUTTON_H);
-        let cancel = Rect::new(ok.x - GAP - 70.0, buttons_y, 70.0, BUTTON_H);
         let label = if busy {
             "provider.signing_in"
         } else {
             "provider.sign_in"
         };
+        let [cancel, ok] = cx.buttons_right(
+            rect.right() - PAD,
+            rect.bottom() - PAD - BUTTON_H,
+            inner,
+            70.0,
+            [cx.t("common.cancel"), cx.t("provider.signing_in")],
+        );
         if (cx.button(ok, cx.t(label), Btn::PRIMARY.enabled(!busy)) || submitted) && !busy {
             self.submit();
         }
@@ -391,11 +395,12 @@ impl ProviderDialog {
             y += cx.paragraph(error, x, y, w, theme::DANGER);
         }
         self.height = (y - rect.y + 8.0 + BUTTON_H + PAD).round();
-        let cancel = Rect::new(
-            rect.right() - PAD - 70.0,
+        let [cancel] = cx.buttons_right(
+            rect.right() - PAD,
             rect.bottom() - PAD - BUTTON_H,
+            w,
             70.0,
-            BUTTON_H,
+            [cx.t("common.cancel")],
         );
         if cx.button(cancel, cx.t("common.cancel"), Btn::NORMAL) {
             return Outcome::Cancelled;

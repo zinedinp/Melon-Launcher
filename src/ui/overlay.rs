@@ -140,16 +140,21 @@ impl Progress {
         cx.label(&self.failed, x, y, w, theme::DANGER);
         y += LINE + 2.0;
         for (i, line) in error_lines.iter().take(error_rows).enumerate() {
-            let line = if i + 1 == error_rows && error_lines.len() > error_rows {
-                cx.fit(&error_lines[i..].join(" "), w / SMALL)
+            if i + 1 == error_rows && error_lines.len() > error_rows {
+                let rest = error_lines[i..].join(" ");
+                let line = cx.fit(&rest, w / SMALL).into_owned();
+                cx.small(&line, x, y + i as f32 * error_step, theme::TEXT);
             } else {
-                line.clone()
-            };
-            cx.small(&line, x, y + i as f32 * error_step, theme::TEXT);
+                cx.small(line, x, y + i as f32 * error_step, theme::TEXT);
+            }
         }
-        let buttons_y = rect.bottom() - PAD - BUTTON_H;
-        let close = Rect::new(rect.right() - PAD - 90.0, buttons_y, 90.0, BUTTON_H);
-        let copy = Rect::new(close.x - GAP - 90.0, buttons_y, 90.0, BUTTON_H);
+        let [copy, close] = cx.buttons_right(
+            rect.right() - PAD,
+            rect.bottom() - PAD - BUTTON_H,
+            w,
+            90.0,
+            [cx.t("common.copy"), cx.t("common.close")],
+        );
         if cx.button(copy, cx.t("common.copy"), Btn::NORMAL) {
             let mut text = format!("{}\n{}\n{error}\n", self.title, self.failed);
             for line in advice.iter().chain(&self.lines) {
@@ -193,11 +198,13 @@ impl CrashReport {
             .flat_map(|d| d.text(language).lines())
             .flat_map(|line| painter.wrap(&line, width / SMALL))
             .collect();
-        let tail: Vec<String> = self
+        // Each output line wrapped, its continuations marked to be indented.
+        let wrapped: Vec<Vec<String>> = self
             .lines
             .iter()
-            .flat_map(|line| painter.wrap(line, width / SMALL))
+            .map(|line| painter.wrap(line, (width - INDENT) / SMALL))
             .collect();
+        let rows: usize = wrapped.iter().map(Vec::len).sum();
         let step = LINE * SMALL + 1.0;
         // The advice before the output; the window's height cuts the output's oldest lines
         // first, down to two, then the advice's last.
@@ -206,10 +213,10 @@ impl CrashReport {
         let tail_rows = (TAIL_LINES + 4)
             .saturating_sub(advice.len())
             .max(2)
-            .min(tail.len())
+            .min(rows)
             .min(fit.saturating_sub(advice.len()).max(2));
         let advice = &advice[..advice.len().min(fit.saturating_sub(tail_rows))];
-        let tail = &tail[tail.len() - tail_rows..];
+        let tail = whole_lines(&wrapped, tail_rows);
         let rect = panel(cx, fixed + (advice.len() + tail.len()) as f32 * step);
         let x = rect.x + PAD;
         let title = cx.tf("crash.title", &[&self.code]);
@@ -219,17 +226,22 @@ impl CrashReport {
             cx.small(line, x, top + i as f32 * step, theme::TEXT);
         }
         let top = top + advice.len() as f32 * step;
-        for (i, line) in tail.iter().enumerate() {
+        for (i, (line, continued)) in tail.iter().enumerate() {
             let color = if advice.is_empty() && i + 1 == tail.len() {
                 theme::TEXT
             } else {
                 theme::DIM
             };
-            cx.small(line, x, top + i as f32 * step, color);
+            let indent = if *continued { INDENT } else { 0.0 };
+            cx.small(line, x + indent, top + i as f32 * step, color);
         }
-        let y = rect.bottom() - PAD - BUTTON_H;
-        let ok = Rect::new(rect.right() - PAD - 80.0, y, 80.0, BUTTON_H);
-        let open = Rect::new(ok.x - GAP - 100.0, y, 100.0, BUTTON_H);
+        let [open, ok] = cx.buttons_right(
+            rect.right() - PAD,
+            rect.bottom() - PAD - BUTTON_H,
+            width,
+            80.0,
+            [cx.t("crash.open_log"), cx.t("common.ok")],
+        );
         if cx.button(open, cx.t("crash.open_log"), Btn::NORMAL) {
             return Choice::OpenLog;
         }
@@ -238,6 +250,41 @@ impl CrashReport {
         }
         Choice::None
     }
+}
+
+/// How far a wrapped output line's continuations are indented.
+const INDENT: f32 = 8.0;
+
+/// The last `rows` rows of `wrapped` output, in whole lines: an older line that would only
+/// partly fit is left out, unless the newest alone is too long, which then keeps its end.
+/// Each row says whether it continues the line above.
+fn whole_lines(wrapped: &[Vec<String>], rows: usize) -> Vec<(&str, bool)> {
+    let mut first = wrapped.len();
+    let mut used = 0;
+    while first > 0 && used + wrapped[first - 1].len() <= rows {
+        first -= 1;
+        used += wrapped[first].len();
+    }
+    if first == wrapped.len() {
+        let Some(last) = wrapped.last() else {
+            return Vec::new();
+        };
+        let skip = last.len().saturating_sub(rows);
+        return last
+            .iter()
+            .enumerate()
+            .skip(skip)
+            .map(|(i, row)| (row.as_str(), i > 0))
+            .collect();
+    }
+    wrapped[first..]
+        .iter()
+        .flat_map(|line| {
+            line.iter()
+                .enumerate()
+                .map(|(i, row)| (row.as_str(), i > 0))
+        })
+        .collect()
 }
 
 /// Why the switched-on mods stop a start, shown before the game runs: it would refuse them too.
@@ -323,9 +370,13 @@ impl ModProblems {
             cx.small(line, x, y, theme::TEXT);
             y += step;
         }
-        let y = rect.bottom() - PAD - BUTTON_H;
-        let ok = Rect::new(rect.right() - PAD - 80.0, y, 80.0, BUTTON_H);
-        let show = Rect::new(ok.x - GAP - 100.0, y, 100.0, BUTTON_H);
+        let [show, ok] = cx.buttons_right(
+            rect.right() - PAD,
+            rect.bottom() - PAD - BUTTON_H,
+            rect.w - 2.0 * PAD,
+            80.0,
+            [cx.t("mods.problems.show"), cx.t("common.ok")],
+        );
         if cx.button(show, cx.t("mods.problems.show"), Btn::NORMAL) {
             return ProblemsChoice::ShowMods;
         }
