@@ -967,7 +967,15 @@ impl App {
                     Some(instance) => {
                         let problems = match instance.is_java() {
                             true => Vec::new(),
-                            false => crate::content::mods::problems(&instance.path),
+                            false => {
+                                // The game refuses mods of another mod API: they go off first.
+                                if let Err(error) =
+                                    crate::content::mods::switch_off_foreign_in(&instance.path)
+                                {
+                                    eprintln!("{}: {error}", crate::content::mods::STATE_FILE);
+                                }
+                                crate::content::mods::problems(&instance.path)
+                            }
                         };
                         let prepare = !instance.is_java()
                             && self.game.is_none()

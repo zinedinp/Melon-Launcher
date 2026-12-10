@@ -1,5 +1,5 @@
-//! What is in an instance: its mods, plugins and shader packs, as rows to show, switch, copy
-//! and export.
+//! What is in an instance: its mods, plugins and shader packs, as rows to show, switch,
+//! delete, copy and export.
 
 pub mod export;
 pub mod hashes;
@@ -67,6 +67,8 @@ pub struct Entry {
     /// The name of the mod a plugin was copied from: its switch follows the mod.
     pub from_mod: Option<String>,
     pub error: Option<String>,
+    /// For a mod written for another mod API than the game's: that API. It stays off.
+    pub foreign_api: Option<u32>,
     /// The file or folder that holds its settings, when there is one.
     pub config: Option<PathBuf>,
     /// A mod's id.
@@ -142,8 +144,16 @@ impl Contents {
         self.shaders = self.read_shaders(&game_dir.join(Kind::Shaders.folder()));
     }
 
-    fn read_mods(&self, game_dir: &Path) -> Vec<Entry> {
-        mods::list(game_dir)
+    /// The mods of `game_dir`; those written for another mod API are switched off first, as
+    /// the game would refuse them.
+    fn read_mods(&mut self, game_dir: &Path) -> Vec<Entry> {
+        let installed = mods::list(game_dir);
+        if mods::switch_off_foreign(&installed, &mut self.state)
+            && let Err(error) = self.state.save(game_dir)
+        {
+            eprintln!("{}: {error}", mods::STATE_FILE);
+        }
+        installed
             .into_iter()
             .map(|installed| {
                 let path = installed.zip_path.clone();
@@ -164,13 +174,29 @@ impl Contents {
                         installed: Some(Arc::new(installed)),
                         ..Entry::default()
                     },
-                    Err(error) => Entry {
-                        name: file.clone(),
-                        error: Some(error.clone()),
-                        file,
-                        path,
-                        stamp,
-                        ..Entry::default()
+                    Err(error) => match mods::foreign(&installed) {
+                        Some(foreign) => Entry {
+                            name: foreign.name,
+                            version: foreign.version,
+                            description: foreign.description,
+                            api: Some(format!("API {}", foreign.api)),
+                            enabled: Some(false),
+                            foreign_api: Some(foreign.api),
+                            icon: Icon::Zip(path.clone(), foreign.icon),
+                            id: Some(foreign.id),
+                            file,
+                            path,
+                            stamp,
+                            ..Entry::default()
+                        },
+                        None => Entry {
+                            name: file.clone(),
+                            error: Some(error.clone()),
+                            file,
+                            path,
+                            stamp,
+                            ..Entry::default()
+                        },
                     },
                 }
             })
@@ -331,6 +357,38 @@ impl Contents {
         self.reload();
         Ok(())
     }
+
+    /// Deletes row `index`: a mod's zip (see [`mods::delete`]), a plugin file, or a shader
+    /// pack, which is no longer the one the game runs. Their settings stay.
+    pub fn delete(&mut self, kind: Kind, index: usize) -> Result<(), String> {
+        let Some(game_dir) = self.game_dir.clone() else {
+            return Ok(());
+        };
+        let Some(entry) = self.entries(kind).get(index).cloned() else {
+            return Ok(());
+        };
+        let failed = |e: std::io::Error| format!("{}: {e}", entry.file);
+        match kind {
+            Kind::Mods => mods::delete(&game_dir, &entry.path).map_err(failed)?,
+            Kind::Plugins | Kind::Shaders => {
+                if entry.path.is_dir() {
+                    std::fs::remove_dir_all(&entry.path).map_err(failed)?;
+                } else {
+                    std::fs::remove_file(&entry.path).map_err(failed)?;
+                }
+                let dir = game_dir.join(kind.folder());
+                Sources::forget(&dir, &entry.file).map_err(failed)?;
+                if kind == Kind::Shaders
+                    && entry.enabled == Some(true)
+                    && let Some(options) = &self.options
+                {
+                    shaders::set_active(options, None).map_err(|e| format!("options.txt: {e}"))?;
+                }
+            }
+        }
+        self.reload();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -371,6 +429,46 @@ mod tests {
             contents.mods[0].info_line(Some("ab")),
             "Hello 1.0.0 (sha256:ab)"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_mod_for_another_api_shows_switched_off() {
+        let dir = crate::store::scratch("contents-foreign");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let newer = mods::tests::manifest("newer", "")
+            .replace("api = 1", &format!("api = {}", mods::game_api() + 1));
+        mods::tests::zip_with(&dir.join("mods/newer.zip"), &newer);
+        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
+        let entry = &contents.mods[0];
+        assert_eq!(
+            (entry.name.as_str(), entry.id.as_deref(), entry.enabled),
+            ("Hello", Some("newer"), Some(false))
+        );
+        assert_eq!(entry.foreign_api, Some(mods::game_api() + 1));
+        assert!(entry.error.is_none());
+        assert!(!mods::State::load(&dir).is_enabled("newer"));
+        contents.delete(Kind::Mods, 0).unwrap();
+        assert!(contents.mods.is_empty());
+        assert!(mods::State::load(&dir).disabled.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_running_shader_pack_is_let_go_when_deleted() {
+        let dir = crate::store::scratch("contents-delete");
+        std::fs::create_dir_all(dir.join("shaderpacks/Folder/shaders")).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::write(dir.join("plugins/Chat.wasm"), b"").unwrap();
+        let options = dir.join("options.txt");
+        shaders::set_active(&options, Some("Folder")).unwrap();
+        let mut contents = Contents::load(dir.clone(), options.clone());
+        assert_eq!(contents.shaders[0].enabled, Some(true));
+        contents.delete(Kind::Shaders, 0).unwrap();
+        assert!(contents.shaders.is_empty() && !dir.join("shaderpacks/Folder").exists());
+        assert_eq!(shaders::active(&options), None);
+        contents.delete(Kind::Plugins, 0).unwrap();
+        assert!(contents.plugins.is_empty() && !dir.join("plugins/Chat.wasm").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

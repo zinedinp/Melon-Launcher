@@ -4,7 +4,7 @@
 
 use super::tabs::{self, Segment};
 use super::{ContentMenu, draw_icon};
-use crate::content::{Entry, mods};
+use crate::content::{Entry, Kind as ContentKind, mods};
 use crate::ui::kit::icons;
 use crate::ui::kit::theme;
 use crate::ui::kit::{BUTTON_H, Btn, Cx, LINE, Rect, SMALL, Scroll, TextField};
@@ -215,6 +215,10 @@ pub(super) struct ModPage {
 pub(super) enum PageAsk {
     Back,
     Note(String, bool),
+    /// Switch the mod on or off.
+    Switch,
+    /// Delete the mod (the button was pressed; the menu wants a second press).
+    Delete,
 }
 
 impl ModPage {
@@ -255,6 +259,7 @@ impl ModPage {
         textures: &mut Textures,
         menu_icons: &mut crate::web::Icons,
         area: Rect,
+        deleting: bool,
     ) -> Option<PageAsk> {
         let mut ask = None;
         let footer_h = if matches!(self.config, Some(Ok(_))) {
@@ -266,6 +271,26 @@ impl ModPage {
         if cx.button(back, cx.t("mod.page.back"), Btn::GHOST.small()) {
             ask = Some(PageAsk::Back);
         }
+        let on = self.entry.enabled == Some(true);
+        let switch = Rect::new(back.right() + 6.0, area.y, 96.0, BUTTON_H);
+        let label = if on {
+            "mod.page.disable"
+        } else {
+            "mod.page.enable"
+        };
+        if cx.button(switch, cx.t(label), Btn::NORMAL.small()) {
+            ask = Some(PageAsk::Switch);
+        }
+        let delete = Rect::new(switch.right() + 4.0, area.y, 80.0, BUTTON_H);
+        let label = if deleting {
+            "manage.delete_sure"
+        } else {
+            "content.delete"
+        };
+        if cx.button(delete, cx.t(label), Btn::DANGER.small().icon(icons::TRASH)) {
+            ask = Some(PageAsk::Delete);
+        }
+        cx.tooltip(delete, cx.t("mod.page.delete_tip"));
         let mut link_x = area.right();
         let links = [
             (self.manifest().info.source.clone(), "mod.page.source"),
@@ -744,14 +769,40 @@ fn color_of(text: &str) -> Option<theme::Color> {
 impl ContentMenu {
     /// The open mod page in `area`, in place of the list.
     pub(super) fn page_view(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
+        let Some(path) = self.page.as_ref().map(|page| page.entry.path.clone()) else {
+            return;
+        };
+        let deleting = self.confirming(&path);
         let Some(page) = &mut self.page else {
             return;
         };
-        match page.frame(cx, textures, &mut self.icons, area) {
+        let index = self.contents.mods.iter().position(|m| m.path == path);
+        match page.frame(cx, textures, &mut self.icons, area, deleting) {
             Some(PageAsk::Back) => self.page = None,
             Some(PageAsk::Note(text, true)) => self.warn(text),
             Some(PageAsk::Note(text, false)) => self.say(text),
-            None => {}
+            Some(PageAsk::Switch) => {
+                let Some(index) = index else {
+                    self.page = None;
+                    return;
+                };
+                match self.contents.switch(ContentKind::Mods, index) {
+                    Ok(()) => {
+                        let now = self.contents.mods.iter().find(|m| m.path == path);
+                        if let (Some(page), Some(now)) = (&mut self.page, now) {
+                            page.entry.enabled = now.enabled;
+                        }
+                    }
+                    Err(error) => self.warn(error),
+                }
+            }
+            Some(PageAsk::Delete) if self.confirmed(&path) => {
+                self.page = None;
+                if let Some(index) = index {
+                    self.delete(cx, ContentKind::Mods, index);
+                }
+            }
+            Some(PageAsk::Delete) | None => {}
         }
     }
 

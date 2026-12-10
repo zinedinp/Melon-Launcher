@@ -10,7 +10,7 @@ use crate::ui::kit::theme;
 use crate::ui::kit::{BUTTON_H, Btn, Cx, Rect, Scroll, TextField};
 use crate::ui::textures::Textures;
 use crate::web::{Job, melon, modrinth, pumpkin};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MORE_H: f32 = 28.0;
 
@@ -117,6 +117,9 @@ pub(super) struct Browse {
     shaders: Search<modrinth::Hit>,
     /// Downloads under way: project id, title and job.
     installing: Vec<(String, String, Job<PathBuf>)>,
+    /// Mod downloads that replace a zip switched off for its mod API: the new one is switched
+    /// on again when it fits.
+    revive: Vec<PathBuf>,
 }
 
 impl ContentMenu {
@@ -138,12 +141,33 @@ impl ContentMenu {
             });
         for (title, done) in finished {
             match done {
-                Ok(_) => {
+                Ok(path) => {
                     self.contents.reload();
+                    self.revive(&path);
                     self.say(cx.tf("browse.installed", &[&title]));
                 }
                 Err(error) => self.warn(format!("{title}: {error}")),
             }
+        }
+    }
+
+    /// Switches the mod just installed at `path` on, when it replaced one switched off for its
+    /// mod API and fits itself.
+    fn revive(&mut self, path: &Path) {
+        let Some(at) = self.browse.revive.iter().position(|p| p == path) else {
+            return;
+        };
+        self.browse.revive.swap_remove(at);
+        let index = self.contents.mods.iter().position(|entry| {
+            entry.path == path
+                && entry.error.is_none()
+                && entry.foreign_api.is_none()
+                && entry.enabled == Some(false)
+        });
+        if let Some(index) = index
+            && let Err(error) = self.contents.switch(Kind::Mods, index)
+        {
+            self.warn(error);
         }
     }
 
@@ -271,13 +295,17 @@ impl ContentMenu {
         match ask {
             Some(Ask::Install(i)) => {
                 let m = self.browse.mods.results[i].clone();
-                let replace = self
+                let old = self
                     .contents
                     .mods
                     .iter()
-                    .find(|e| e.id.as_deref() == Some(m.id.as_str()))
-                    .map(|e| e.path.clone());
+                    .find(|e| e.id.as_deref() == Some(m.id.as_str()));
+                let replace = old.map(|e| e.path.clone());
+                let foreign = old.is_some_and(|e| e.foreign_api.is_some());
                 if let Some(dir) = self.folder(Kind::Mods) {
+                    if foreign {
+                        self.browse.revive.push(dir.join(m.file_name()));
+                    }
                     let job = melon::install(dir, m.clone(), replace);
                     self.browse.installing.push((m.id, m.name, job));
                 }

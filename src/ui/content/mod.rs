@@ -21,6 +21,8 @@ use tabs::Segment;
 
 /// How long a note under the tabs stays.
 const NOTE: Duration = Duration::from_secs(4);
+/// How long a second press confirms a delete.
+const CONFIRM: Duration = Duration::from_secs(3);
 
 /// What a tab shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,6 +54,8 @@ pub struct ContentMenu {
     note: Option<(String, bool, Instant)>,
     /// The mod page open over the installed mods.
     page: Option<mod_page::ModPage>,
+    /// The file a first press on its delete button armed, and when.
+    confirm: Option<(PathBuf, Instant)>,
 }
 
 impl ContentMenu {
@@ -67,6 +71,7 @@ impl ContentMenu {
             export: export::ExportView::default(),
             note: None,
             page: None,
+            confirm: None,
         }
     }
 
@@ -108,6 +113,43 @@ impl ContentMenu {
 
     fn warn(&mut self, text: impl Into<String>) {
         self.note = Some((text.into(), true, Instant::now()));
+    }
+
+    /// Whether a delete of `path` waits for its second press.
+    fn confirming(&self, path: &Path) -> bool {
+        self.confirm
+            .as_ref()
+            .is_some_and(|(armed, at)| armed == path && at.elapsed() < CONFIRM)
+    }
+
+    /// True on the second press within [`CONFIRM`]; the first press arms it.
+    fn confirmed(&mut self, path: &Path) -> bool {
+        if self.confirming(path) {
+            self.confirm = None;
+            return true;
+        }
+        self.confirm = Some((path.to_path_buf(), Instant::now()));
+        false
+    }
+
+    /// Deletes row `index` of `kind` and says so.
+    fn delete(&mut self, cx: &Cx, kind: Kind, index: usize) {
+        let name = self
+            .contents
+            .entries(kind)
+            .get(index)
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default();
+        match self.contents.delete(kind, index) {
+            Ok(()) => self.say(cx.tf("content.deleted", &[&name])),
+            Err(error) => self.warn(error),
+        }
+    }
+
+    /// Why a mod written for mod API `api` stays off.
+    fn foreign_note(cx: &Cx, api: u32) -> String {
+        let game = crate::content::mods::game_api().to_string();
+        cx.tf("content.foreign_api", &[&api.to_string(), &game])
     }
 
     /// The SHA-256 of a file, once it is worked out.

@@ -109,6 +109,17 @@ pub fn follow_mod(dir: &Path, id: &str, on: bool) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Removes the copy a mod with a server part left in `plugins/`, switched on or off.
+pub fn remove_mod_copy(dir: &Path, id: &str) -> std::io::Result<()> {
+    for file in [format!("{id}.wasm"), format!("{id}.wasm{OFF}")] {
+        let path = dir.join(file);
+        if path.is_file() {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

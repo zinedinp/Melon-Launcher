@@ -1,9 +1,10 @@
 //! The mod zips of an instance and which of them are switched off. The launcher lists them,
-//! edits their config, checks before a start that the switched-on ones fit together, and
-//! extracts and builds them, through `pumpkin-mod` as the game does; the game loads them.
+//! edits their config, switches off those written for another mod API, deletes them, checks
+//! before a start that the switched-on ones fit together, and extracts and builds them,
+//! through `pumpkin-mod` as the game does; the game loads them.
 
 use pumpkin_mod::deps::{self, Problem};
-use pumpkin_mod::{InstalledMod, Manifest, Side};
+use pumpkin_mod::{InstalledMod, MODULES_API, Manifest, Side};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
@@ -12,6 +13,140 @@ use std::path::Path;
 pub const STATE_FILE: &str = "mods.json";
 /// A mod's icon when its manifest names none.
 pub const ICON: &str = "icon.png";
+/// What a mod zip says of itself.
+const MANIFEST: &str = "melon-mod.toml";
+
+/// The mod API the game runs. The launcher reads mods with the `pumpkin-mod` the game is built
+/// with, so its newest API is the game's.
+pub fn game_api() -> u32 {
+    pumpkin_mod::HOST_API
+}
+
+/// Whether a mod written for `api` runs in a game of [`game_api`]; `api1_code` when its code
+/// is listed as API 1 lists it (`[provides.wasm]`), which a game with modules no longer reads.
+fn fits(api: u32, api1_code: bool) -> bool {
+    (1..=game_api()).contains(&api) && !(api1_code && game_api() >= MODULES_API)
+}
+
+/// A mod written for a mod API the game does not run: what its manifest still tells. The game
+/// would refuse it, so it stays switched off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Foreign {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub icon: String,
+    /// The API it is written for.
+    pub api: u32,
+}
+
+/// What a mod whose manifest does not read is, when that is because it is written for another
+/// mod API; `None` for a mod that reads or is broken for another reason.
+pub fn foreign(installed: &InstalledMod) -> Option<Foreign> {
+    if installed.manifest.is_ok() {
+        return None;
+    }
+    let text = String::from_utf8(installed.read(MANIFEST)?).ok()?;
+    let table: toml::Table = toml::from_str(&text).ok()?;
+    let info = table.get("mod")?.as_table()?;
+    let api = u32::try_from(info.get("api")?.as_integer()?).ok()?;
+    let api1_code = table
+        .get("provides")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|provides| provides.contains_key("wasm"));
+    if fits(api, api1_code) {
+        return None;
+    }
+    let id = info.get("id")?.as_str()?;
+    let is_id = (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if !is_id {
+        return None;
+    }
+    let text_of = |key: &str| {
+        info.get(key)
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+    };
+    Some(Foreign {
+        id: id.to_owned(),
+        name: text_of("name").unwrap_or_else(|| id.to_owned()),
+        version: text_of("version").unwrap_or_default(),
+        description: text_of("description").unwrap_or_default(),
+        icon: text_of("icon").unwrap_or_else(|| ICON.to_owned()),
+        api,
+    })
+}
+
+/// A mod's id, also of one written for another mod API.
+fn id_of(installed: &InstalledMod) -> Option<String> {
+    match installed.id() {
+        Some(id) => Some(id.to_owned()),
+        None => foreign(installed).map(|f| f.id),
+    }
+}
+
+/// Switches off in `state` the mods of `mods` written for another mod API, unless a zip of the
+/// same id fits; true when one was switched off.
+pub fn switch_off_foreign(mods: &[InstalledMod], state: &mut State) -> bool {
+    let foreign: Vec<String> = mods
+        .iter()
+        .filter_map(foreign)
+        .map(|f| f.id)
+        .filter(|id| state.is_enabled(id))
+        .filter(|id| !mods.iter().any(|m| m.id() == Some(id.as_str())))
+        .collect();
+    for id in &foreign {
+        state.set_enabled(id, false);
+    }
+    !foreign.is_empty()
+}
+
+/// Switches off in `game_dir`'s `mods.json` the mods written for another mod API, as the
+/// game would refuse them.
+///
+/// # Errors
+///
+/// When `mods.json` cannot be written.
+pub fn switch_off_foreign_in(game_dir: &Path) -> std::io::Result<()> {
+    let mut state = State::load(game_dir);
+    if switch_off_foreign(&list(game_dir), &mut state) {
+        state.save(game_dir)?;
+    }
+    Ok(())
+}
+
+/// Deletes the mod zip `zip` of `game_dir`. When no other zip has its id, its line in
+/// `mods.json` and the plugin copy an older game left go too; its settings in `config/` stay.
+///
+/// # Errors
+///
+/// When the zip, `mods.json` or the copy cannot be removed.
+pub fn delete(game_dir: &Path, zip: &Path) -> std::io::Result<()> {
+    let id = list(game_dir)
+        .iter()
+        .find(|m| m.zip_path == zip)
+        .and_then(id_of);
+    std::fs::remove_file(zip)?;
+    let Some(id) = id else {
+        return Ok(());
+    };
+    if list(game_dir)
+        .iter()
+        .any(|m| id_of(m).as_deref() == Some(&id))
+    {
+        return Ok(());
+    }
+    let mut state = State::load(game_dir);
+    if !state.is_enabled(&id) {
+        state.set_enabled(&id, true);
+        state.save(game_dir)?;
+    }
+    super::plugins::remove_mod_copy(&game_dir.join(super::Kind::Plugins.folder()), &id)
+}
 
 /// The zips of `<game_dir>/mods` with their manifests, by file name.
 pub fn list(game_dir: &Path) -> Vec<InstalledMod> {
@@ -241,6 +376,87 @@ pub(crate) mod tests {
         let texts = texts(&path, "de_de");
         assert_eq!(texts.get("config.hello.a").map(String::as_str), Some("Ah"));
         assert_eq!(texts.get("config.hello.b").map(String::as_str), Some("B"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_mod_for_another_api_is_switched_off() {
+        let dir = crate::store::scratch("mods-foreign");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let newer = manifest("newer", "")
+            .replace("api = 1", &format!("api = {}", game_api() + 1))
+            .replace("[origin]", "icon = \"logo.png\"\n[origin]");
+        zip_with(&dir.join("mods/newer.zip"), &newer);
+        let api1 = manifest("old", "").replace(
+            "[origin]",
+            "[provides.wasm]\nserver = [\"logic\"]\n[origin]",
+        );
+        zip_with(&dir.join("mods/old.zip"), &api1);
+        zip_with(&dir.join("mods/fits.zip"), &manifest("fits", ""));
+        std::fs::write(dir.join("mods/broken.zip"), b"not a zip").unwrap();
+
+        let mods = list(&dir);
+        let found: Vec<Option<Foreign>> = mods.iter().map(foreign).collect();
+        assert_eq!(found[0], None, "broken for another reason");
+        assert_eq!(found[1], None, "fits");
+        let newer = found[2].as_ref().unwrap();
+        assert_eq!(
+            (
+                newer.id.as_str(),
+                newer.name.as_str(),
+                newer.version.as_str()
+            ),
+            ("newer", "Hello", "1.0.0")
+        );
+        assert_eq!(
+            (newer.api, newer.icon.as_str()),
+            (game_api() + 1, "logo.png")
+        );
+        let old = found[3].as_ref().unwrap();
+        assert_eq!((old.id.as_str(), old.api), ("old", 1));
+
+        switch_off_foreign_in(&dir).unwrap();
+        let state = State::load(&dir);
+        assert!(!state.is_enabled("newer") && !state.is_enabled("old"));
+        assert!(state.is_enabled("fits"));
+        assert!(problems(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_fitting_zip_keeps_its_id_on() {
+        let dir = crate::store::scratch("mods-foreign-twin");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let newer = manifest("hello", "").replace("api = 1", &format!("api = {}", game_api() + 1));
+        zip_with(&dir.join("mods/hello-2.zip"), &newer);
+        zip_with(&dir.join("mods/hello-1.zip"), &manifest("hello", ""));
+        let mut state = State::default();
+        assert!(!switch_off_foreign(&list(&dir), &mut state));
+        assert!(state.is_enabled("hello"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deleting_a_mod_takes_its_traces() {
+        let dir = crate::store::scratch("mods-delete");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        zip_with(&dir.join("mods/hello.zip"), &manifest("hello", ""));
+        zip_with(&dir.join("mods/other.zip"), &manifest("other", ""));
+        std::fs::write(dir.join("plugins/hello.wasm.deactivated"), b"").unwrap();
+        std::fs::write(dir.join("config/hello.toml"), b"").unwrap();
+        let mut state = State::default();
+        state.set_enabled("hello", false);
+        state.set_enabled("other", false);
+        state.save(&dir).unwrap();
+
+        delete(&dir, &dir.join("mods/hello.zip")).unwrap();
+        assert!(!dir.join("mods/hello.zip").exists());
+        assert!(!dir.join("plugins/hello.wasm.deactivated").exists());
+        assert!(dir.join("config/hello.toml").is_file(), "settings stay");
+        assert_eq!(State::load(&dir).disabled, ["other"]);
+        assert_eq!(list(&dir).len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

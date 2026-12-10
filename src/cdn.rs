@@ -418,7 +418,10 @@ pub(crate) mod tests {
     impl TestKey {
         pub(crate) fn new() -> Self {
             Self {
-                pair: minisign::KeyPair::generate_unencrypted_keypair().unwrap(),
+                pair: minisign::KeyPair::generate_unencrypted_keypair(
+                    minisign::KeyAlgorithm::Ed25519,
+                )
+                .unwrap(),
             }
         }
 

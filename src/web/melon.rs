@@ -245,7 +245,8 @@ mod tests {
 
     #[test]
     fn only_a_signature_naming_this_mod_passes() {
-        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+            .unwrap();
         let key = pair.pk.to_base64();
         let zip = b"zip bytes".to_vec();
         let mut m = catalog().remove(0);

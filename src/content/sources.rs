@@ -69,6 +69,15 @@ impl Sources {
         sources.files.insert(file.to_owned(), record);
         sources.save(dir)
     }
+
+    /// Drops `file` from `dir`'s list, when it is there.
+    pub fn forget(dir: &Path, file: &str) -> std::io::Result<()> {
+        let mut sources = Self::load(dir);
+        if sources.files.remove(file).is_none() {
+            return Ok(());
+        }
+        sources.save(dir)
+    }
 }
 
 #[cfg(test)]

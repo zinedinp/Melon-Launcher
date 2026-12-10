@@ -1,5 +1,5 @@
 //! The installed list: one row per mod, plugin or shader pack with icon, name, version, API,
-//! description, SHA-256, copy, settings and its switch.
+//! description, SHA-256, copy, settings, delete and its switch.
 
 use super::{ContentMenu, draw_icon};
 use crate::content::hashes::Hash;
@@ -25,6 +25,8 @@ enum Ask {
     Config(std::path::PathBuf),
     /// A mod's page.
     Open(usize),
+    /// Delete, on the second press.
+    Delete(usize),
 }
 
 /// A small framed tag after a name: the API or the format.
@@ -111,6 +113,7 @@ impl ContentMenu {
                 self.say(cx.t("content.sha_copied"));
             }
             Some(Ask::Open(i)) => self.open_page(i, cx.tr.language().code()),
+            Some(Ask::Delete(i)) => self.delete(cx, kind, i),
             Some(Ask::Config(path)) => {
                 if path.is_dir() {
                     melon_base::platform::open_dir(&path);
@@ -151,22 +154,41 @@ impl ContentMenu {
 
         let mid = row.y + (ROW_H - SMALL_BTN) / 2.0;
         let toggle = Rect::new(row.right() - 26.0, row.y, 20.0, ROW_H);
-        let config = Rect::new(toggle.x - 6.0 - SMALL_BTN, mid, SMALL_BTN, SMALL_BTN);
+        let delete = Rect::new(toggle.x - 6.0 - SMALL_BTN, mid, SMALL_BTN, SMALL_BTN);
+        let config = Rect::new(delete.x - 4.0 - SMALL_BTN, mid, SMALL_BTN, SMALL_BTN);
         let copy = Rect::new(config.x - 4.0 - COPY_W, mid, COPY_W, SMALL_BTN);
         let sha_rect = Rect::new(copy.x - 4.0 - SHA_W, mid, SHA_W, SMALL_BTN);
 
+        let foreign = entry
+            .foreign_api
+            .map(|api| ContentMenu::foreign_note(cx, api));
         if let Some(on) = entry.enabled {
             let follows = entry.from_mod.is_some();
-            if cx.toggle(toggle, on, entry.error.is_none() && !follows) {
+            let switchable = entry.error.is_none() && !follows && foreign.is_none();
+            if cx.toggle(toggle, on, switchable) {
                 ask = Some(Ask::Switch(index));
             }
-            let tip = match kind {
+            let tip = match (kind, &foreign) {
+                (_, Some(note)) => note.as_str(),
                 _ if follows => cx.t("content.follows_mod"),
-                Kind::Shaders => cx.t("content.shader_pick"),
+                (Kind::Shaders, _) => cx.t("content.shader_pick"),
                 _ => cx.t("content.switch"),
             };
             cx.tooltip(toggle, tip);
         }
+        let armed = self.confirming(&entry.path);
+        let look = if armed { Btn::DANGER } else { Btn::GHOST };
+        if cx.button(delete, "", look.icon(icons::TRASH)) && self.confirmed(&entry.path) {
+            ask = Some(Ask::Delete(index));
+        }
+        cx.tooltip(
+            delete,
+            cx.t(if armed {
+                "content.delete_sure"
+            } else {
+                "content.delete"
+            }),
+        );
         let manifest = entry
             .installed
             .as_ref()
@@ -224,6 +246,7 @@ impl ContentMenu {
         let text_w = sha_rect.x - 8.0 - text_x;
         let color = match (&entry.error, entry.enabled) {
             (Some(_), _) => theme::DANGER,
+            _ if foreign.is_some() => theme::FAINT,
             (None, Some(false)) => theme::FAINT,
             _ => theme::TEXT,
         };
@@ -239,18 +262,11 @@ impl ContentMenu {
             text_w,
             color,
         );
-        let description = match (&entry.error, kind) {
-            (Some(error), _) => error.clone(),
-            (None, Kind::Shaders) if entry.description.is_empty() => cx
-                .t(if entry.enabled == Some(true) {
-                    "content.shader_active"
-                } else {
-                    "content.shader_off"
-                })
-                .to_owned(),
-            (None, _) => entry.description.clone(),
+        let (description, tone) = match &foreign {
+            Some(note) => (note.clone(), theme::WARN),
+            None => (Self::description(cx, kind, entry), theme::DIM),
         };
-        cx.small_label(&description, text_x, row.y + 19.0, text_w, theme::DIM);
+        cx.small_label(&description, text_x, row.y + 19.0, text_w, tone);
         let mut detail = match (manifest, &entry.from_mod) {
             (Some(manifest), _) => {
                 let side = match manifest.info.side {
@@ -288,5 +304,20 @@ impl ContentMenu {
             );
         }
         ask
+    }
+
+    /// The line under a row's name: its error, a pack's state, else its description.
+    fn description(cx: &Cx, kind: Kind, entry: &Entry) -> String {
+        match (&entry.error, kind) {
+            (Some(error), _) => error.clone(),
+            (None, Kind::Shaders) if entry.description.is_empty() => cx
+                .t(if entry.enabled == Some(true) {
+                    "content.shader_active"
+                } else {
+                    "content.shader_off"
+                })
+                .to_owned(),
+            (None, _) => entry.description.clone(),
+        }
     }
 }
