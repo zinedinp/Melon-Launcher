@@ -70,6 +70,10 @@ impl JarSource {
         std::thread::spawn(move || {
             let found = find();
             let jar = found.as_ref().map(|found| found.jar.clone());
+            let version = found
+                .as_ref()
+                .and_then(|found| found.version.clone())
+                .unwrap_or_else(|| melon_base::home::VERSION.to_owned());
             if tx.send(Update::Found(found)).is_err() {
                 return;
             }
@@ -78,10 +82,7 @@ impl JarSource {
                 return;
             }
             if let Some(sha1) = sha1 {
-                let _ = tx.send(Update::Verdict(prepare::hashes::verify(
-                    melon_base::home::VERSION,
-                    &sha1,
-                )));
+                let _ = tx.send(Update::Verdict(prepare::hashes::verify(&version, &sha1)));
             }
         });
         self.rx = Some(rx);

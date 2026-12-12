@@ -77,7 +77,7 @@ impl Settings {
             return PathBuf::from(path);
         }
         let personal = home::default_assets_dir();
-        if home::is_prepared_at(&home::version_assets(&personal, home::VERSION))
+        if home::is_prepared_at(&home::prepared_assets(&personal))
             || home::is_prepared_at(&personal)
             || !home::is_prepared(main)
         {
@@ -87,15 +87,17 @@ impl Settings {
         }
     }
 
-    /// Where the Melon client's assets are extracted to.
+    /// Where the Melon client's assets are extracted to; a jar of an older version goes to that
+    /// version's sibling folder (see [`melon_base::prepare::gather`]).
     pub fn melon_extract(&self, main: &Path) -> PathBuf {
         home::version_assets(&self.assets_dir(main), home::VERSION)
     }
 
-    /// The assets folder the Melon client reads: the version's, or the flat one of old.
+    /// The assets folder the Melon client reads: the newest prepared version's, or the flat one
+    /// of old.
     pub fn melon_play_assets(&self, main: &Path) -> PathBuf {
-        let versioned = self.melon_extract(main);
         let base = self.assets_dir(main);
+        let versioned = home::prepared_assets(&base);
         if !home::is_prepared_at(&versioned) && home::is_prepared_at(&base) {
             base
         } else {

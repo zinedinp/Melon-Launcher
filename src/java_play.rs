@@ -85,7 +85,7 @@ pub fn locate(home: &Path, instance: &Instance) -> Option<Ready> {
         instance.path.join(format!("{version}.jar")),
         instance.path.join("client.jar"),
     ];
-    if let Some(found) = prepare::scan(home) {
+    if let Some(found) = prepare::scan_for(home, version) {
         candidates.insert(0, found.jar);
     }
     for jar in candidates {

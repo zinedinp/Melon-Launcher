@@ -130,7 +130,16 @@ pub fn launcher_update() -> Option<String> {
         .then_some(latest)
 }
 
-/// Orders versions by their numeric parts; build metadata (`+mc26.3`) is ignored.
+/// The Minecraft version a Melon build speaks, from its build metadata (`0.8.0+mc26.4`).
+pub fn minecraft_of(build: &str) -> Option<&str> {
+    build
+        .split_once('+')?
+        .1
+        .strip_prefix("mc")
+        .filter(|v| !v.is_empty())
+}
+
+/// Orders versions by their numeric parts; build metadata (`+mc26.4`) is ignored.
 pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     let parts = |v: &str| -> Vec<u64> {
         v.split('+')
@@ -208,8 +217,21 @@ mod tests {
             compare_versions("0.10.0+mc26.3", "0.9.7+mc26.3"),
             Ordering::Greater
         );
+        assert_eq!(
+            compare_versions("0.8.0+mc26.4", "0.7.6+mc26.3"),
+            Ordering::Greater
+        );
         assert_eq!(compare_versions("0.7.5", "0.7.6"), Ordering::Less);
         assert_eq!(compare_versions("0.1.1", "0.1.1"), Ordering::Equal);
+    }
+
+    #[test]
+    fn a_build_names_the_minecraft_it_speaks() {
+        assert_eq!(minecraft_of("0.8.0+mc26.4"), Some("26.4"));
+        assert_eq!(minecraft_of("0.7.6+mc26.3"), Some("26.3"));
+        assert_eq!(minecraft_of("0.7.6"), None);
+        assert_eq!(minecraft_of("0.7.6+mc"), None);
+        assert_eq!(minecraft_of("0.7.6+build5"), None);
     }
 
     #[test]

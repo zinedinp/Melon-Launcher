@@ -110,6 +110,15 @@ pub fn scan(home: &Path, settings: &Settings, latest: Option<&str>) -> Vec<Item>
     }
 
     let mut played = vec![melon_base::home::VERSION.to_string()];
+    // An older version's tree while it stands in, and the ones older Melon builds read.
+    played.extend(
+        melon_base::home::assets_version(&settings.melon_play_assets(home)).map(str::to_owned),
+    );
+    played.extend(
+        used.iter()
+            .filter_map(|build| crate::catalog::minecraft_of(build))
+            .map(str::to_owned),
+    );
     played.extend(instances.iter().filter_map(|i| i.java_version.clone()));
     for dir in children(&settings.assets_dir(home)) {
         let version = name_of(&dir);

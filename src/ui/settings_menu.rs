@@ -460,13 +460,11 @@ impl Shell {
             (true, false) if !self.disk.assets_complete => ("assets.incomplete", theme::WARN),
             (true, false) => ("assets.ready", theme::ACCENT),
         };
-        cx.label(
-            &cx.tf(key, &[melon_base::home::VERSION]),
-            x,
-            y + 1.0,
-            w,
-            color,
-        );
+        // The prepared tree may be an older version's, standing in.
+        let version = melon_base::home::assets_version(&play_assets)
+            .filter(|_| self.disk.assets_ready)
+            .unwrap_or(melon_base::home::VERSION);
+        cx.label(&cx.tf(key, &[version]), x, y + 1.0, w, color);
         y += 16.0;
 
         y = cx.section(cx.t("assets.source"), x, y, w);

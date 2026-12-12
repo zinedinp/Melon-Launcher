@@ -191,8 +191,11 @@ impl Shell {
         y = cx.section(cx.t("welcome.client"), x, y, w);
         let version = melon_base::home::VERSION;
         if self.disk.assets_ready {
+            let prepared =
+                melon_base::home::assets_version(&self.settings.melon_play_assets(&self.home))
+                    .unwrap_or(version);
             cx.label(
-                &cx.tf("assets.ready", &[version]),
+                &cx.tf("assets.ready", &[prepared]),
                 x,
                 y + 1.0,
                 w,
