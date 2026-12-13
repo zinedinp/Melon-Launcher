@@ -1265,7 +1265,6 @@ impl Shell {
     }
 }
 
-/// The jar the assets in `assets` were prepared from, when it is still there.
 /// What Play looks at for `instance`, from what is on disk alone.
 fn disk_facts<'a>(
     instance: Option<&'a Instance>,
@@ -1296,6 +1295,7 @@ fn offer_line(cx: &Cx, version: &str, reason: &assets::Reason) -> String {
     }
 }
 
+/// The jar the assets in `assets` were prepared from, when it is still there.
 fn prepare_jar(assets: &std::path::Path) -> Option<melon_base::prepare::Found> {
     melon_base::prepare::prepared_jar(assets).map(melon_base::prepare::from_jar)
 }
