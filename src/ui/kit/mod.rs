@@ -704,13 +704,24 @@ impl<'a, 'u> Cx<'a, 'u> {
         }
         self.draw_popup();
         if let Some(tip) = self.tip.take() {
-            let w = self.text_width(&tip) * SMALL + 8.0;
+            // One line per `\n`.
+            let lines: Vec<&str> = tip.lines().collect();
+            let widest = lines
+                .iter()
+                .map(|line| self.text_width(line))
+                .fold(0.0f32, f32::max);
+            let w = widest * SMALL + 8.0;
+            let line_h = (LINE * SMALL).ceil() + 1.0;
+            let h = 12.0 + lines.len().saturating_sub(1) as f32 * line_h;
             let (mx, my) = self.input.mouse;
             let x = (mx + 10.0).min(self.ui.width - w - 2.0).max(2.0);
-            let y = (my + 12.0).min(self.ui.height - 14.0);
-            let rect = Rect::new(x.round(), y.round(), w.round(), 12.0);
+            let y = (my + 12.0).min(self.ui.height - h - 2.0);
+            let rect = Rect::new(x.round(), y.round(), w.round(), h);
             self.frame(rect, theme::FIELD, theme::FAINT);
-            self.small(&tip, rect.x + 4.0, rect.y + 3.0, theme::TEXT);
+            for (i, line) in lines.iter().enumerate() {
+                let line_y = rect.y + 3.0 + i as f32 * line_h;
+                self.small(line, rect.x + 4.0, line_y, theme::TEXT);
+            }
         }
     }
 
