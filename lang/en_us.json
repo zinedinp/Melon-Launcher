@@ -48,6 +48,7 @@
   "assets.new_found": "New assets version %s found on this computer",
   "assets.new_local_build": "New assets version %s: needed by the local Melon client",
   "assets.no_jar": "No client jar found here. Download fetches it from Mojang, or choose a jar.",
+  "assets.other_version": "A Minecraft %s client, not %s: extracting is blocked",
   "assets.path_note": "Extracted assets live here, one folder per Minecraft version.",
   "assets.ready": "Minecraft %s assets are ready",
   "assets.searching": "Looking for the client jar...",

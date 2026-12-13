@@ -28,6 +28,8 @@ enum Update {
 }
 
 pub struct JarSource {
+    /// The Minecraft version a jar is looked for and checked as.
+    version: String,
     pub found: Option<Found>,
     pub hash: HashStatus,
     /// The jar's SHA-1, once hashed.
@@ -40,9 +42,10 @@ pub struct JarSource {
 }
 
 impl JarSource {
-    /// Looks for a client jar on this machine, off the window's thread.
-    pub fn scan(home: &Path) -> Self {
+    /// Looks for a client jar of Minecraft `version` on this machine, off the window's thread.
+    pub fn scan(home: &Path, version: &str) -> Self {
         let mut jar = Self {
+            version: version.to_owned(),
             found: None,
             hash: HashStatus::Searching,
             sha1: None,
@@ -51,8 +54,17 @@ impl JarSource {
             rx: None,
         };
         let home = home.to_path_buf();
-        jar.start(move || prepare::scan(&home));
+        let wanted = version.to_owned();
+        jar.start(move || prepare::scan_release(&home, &wanted));
         jar
+    }
+
+    /// Looks again when the version wanted is another: a jar of one version is never the
+    /// source of another's assets.
+    pub fn follow(&mut self, home: &Path, version: &str) {
+        if self.version != version {
+            *self = Self::scan(home, version);
+        }
     }
 
     /// The jar changed: hashes it and checks it against the official hash.
@@ -67,13 +79,14 @@ impl JarSource {
         self.sha1 = None;
         self.stale_for = None;
         let (tx, rx) = mpsc::channel();
+        let wanted = self.version.clone();
         std::thread::spawn(move || {
             let found = find();
             let jar = found.as_ref().map(|found| found.jar.clone());
             let version = found
                 .as_ref()
                 .and_then(|found| found.version.clone())
-                .unwrap_or_else(|| melon_base::home::VERSION.to_owned());
+                .unwrap_or(wanted);
             if tx.send(Update::Found(found)).is_err() {
                 return;
             }
@@ -139,9 +152,18 @@ impl JarSource {
         self.stale
     }
 
-    /// Not a jar Mojang shipped: extracting from it is blocked.
+    /// Not a jar Mojang shipped, or another version's: extracting from it is blocked.
     pub fn rejected(&self) -> bool {
-        self.hash == HashStatus::Mismatch
+        self.hash == HashStatus::Mismatch || self.other_version().is_some()
+    }
+
+    /// The version the jar names when it is not the one wanted.
+    fn other_version(&self) -> Option<&str> {
+        self.found
+            .as_ref()?
+            .version
+            .as_deref()
+            .filter(|named| !named.is_empty() && *named != self.version)
     }
 
     fn hash_line(&self) -> Option<(&'static str, Color)> {
@@ -170,7 +192,10 @@ impl JarSource {
         cx.small_label(&path, x, y + 11.0, w, theme::DIM);
         cx.tooltip(Rect::new(x, y + 10.0, w, 9.0), &path);
         let mut y = y + 23.0;
-        if let Some((key, color)) = self.hash_line() {
+        if let Some(named) = self.other_version() {
+            let line = cx.tf("assets.other_version", &[named, &self.version]);
+            cx.small_label(&line, x, y, w, theme::DANGER);
+        } else if let Some((key, color)) = self.hash_line() {
             cx.small_label(cx.t(key), x, y, w, color);
         }
         y += 12.0;

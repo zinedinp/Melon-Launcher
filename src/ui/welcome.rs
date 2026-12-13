@@ -189,13 +189,13 @@ impl Shell {
         y += 16.0 + 12.0;
 
         y = cx.section(cx.t("welcome.client"), x, y, w);
-        let version = melon_base::home::VERSION;
+        // The version the selected instance's build reads: its jar, its own folder.
+        let version = self.disk.minecraft.clone();
+        let version = version.as_str();
+        self.settings_menu.jar.follow(&self.home, version);
         if self.disk.assets_ready {
-            let prepared =
-                melon_base::home::assets_version(&self.settings.melon_play_assets(&self.home))
-                    .unwrap_or(version);
             cx.label(
-                &cx.tf("assets.ready", &[prepared]),
+                &cx.tf("assets.ready", &[version]),
                 x,
                 y + 1.0,
                 w,
@@ -225,7 +225,7 @@ impl Shell {
             cx.t("welcome.search"),
             Btn::NORMAL.enabled(free),
         ) {
-            self.settings_menu.jar = JarSource::scan(&self.home);
+            self.settings_menu.jar = JarSource::scan(&self.home, version);
         }
         if cx.button(
             Rect::new(x + half + GAP, y, half, BUTTON_H),
@@ -246,6 +246,7 @@ impl Shell {
             let install = Install {
                 assets: true,
                 version: None,
+                minecraft: Some(version.to_owned()),
             };
             out.push(Action::Install(install, jar.found.clone()));
             welcome.extracting = true;

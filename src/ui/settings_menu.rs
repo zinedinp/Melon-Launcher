@@ -83,7 +83,8 @@ impl SettingsMenu {
             assets_path,
             cdn_origin,
             cdn_key,
-            jar: JarSource::scan(home),
+            // For this client's version until the selected instance's is known.
+            jar: JarSource::scan(home, melon_base::home::VERSION),
             found_items: None,
             scan_rx: None,
             cleanup_scroll: Scroll::default(),
@@ -452,7 +453,10 @@ impl Shell {
         let (x, w) = (page.x, page.w.min(380.0));
         let home = self.home.clone();
         let mut y = cx.section(cx.t("settings.assets"), x, page.y, w);
-        let play_assets = self.settings.melon_play_assets(&home);
+        // The version the selected instance's build reads; the others' folders are their own.
+        let version = self.disk.minecraft.clone();
+        self.settings_menu.jar.follow(&home, &version);
+        let play_assets = self.settings.melon_play_assets(&home, &version);
         let stale = self.disk.assets_ready && self.settings_menu.jar.stale(&play_assets);
         let (key, color) = match (self.disk.assets_ready, stale) {
             (false, _) => ("assets.missing", theme::WARN),
@@ -460,11 +464,7 @@ impl Shell {
             (true, false) if !self.disk.assets_complete => ("assets.incomplete", theme::WARN),
             (true, false) => ("assets.ready", theme::ACCENT),
         };
-        // The prepared tree may be an older version's, standing in.
-        let version = melon_base::home::assets_version(&play_assets)
-            .filter(|_| self.disk.assets_ready)
-            .unwrap_or(melon_base::home::VERSION);
-        cx.label(&cx.tf(key, &[version]), x, y + 1.0, w, color);
+        cx.label(&cx.tf(key, &[&version]), x, y + 1.0, w, color);
         y += 16.0;
 
         y = cx.section(cx.t("assets.source"), x, y, w);
@@ -484,6 +484,7 @@ impl Shell {
             let install = Install {
                 assets: true,
                 version: None,
+                minecraft: Some(version.clone()),
             };
             out.push(Action::Install(
                 install,

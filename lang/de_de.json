@@ -48,6 +48,7 @@
   "assets.new_found": "Neue Assets-Version %s lokal gefunden",
   "assets.new_local_build": "Neue Assets-Version %s: vom lokalen Melon-Client benötigt",
   "assets.no_jar": "Kein Client-Jar gefunden. Der Download holt es von Mojang, oder wähle ein Jar.",
+  "assets.other_version": "Ein Minecraft-%s-Client, nicht %s: Entpacken gesperrt",
   "assets.path_note": "Hier liegen die entpackten Assets, ein Ordner pro Minecraft-Version.",
   "assets.ready": "Minecraft-%s-Assets sind bereit",
   "assets.searching": "Suche die Client-Jar...",

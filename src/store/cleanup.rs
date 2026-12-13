@@ -82,6 +82,23 @@ fn used_versions(home: &Path, instances: &[Instance], latest: Option<&str>) -> V
     used
 }
 
+/// The Minecraft versions whose assets something reads: this launcher's own (a local client
+/// is built from the same source), the one of every installed or `used` Melon build, and the
+/// Java instances' versions.
+fn played_versions(home: &Path, instances: &[Instance], used: &[String]) -> Vec<String> {
+    let builds = crate::cdn::installed_versions(home)
+        .into_iter()
+        .chain(used.iter().cloned());
+    let mut played = vec![melon_base::home::VERSION.to_string()];
+    played.extend(builds.map(|build| {
+        crate::assets::minecraft_of(&crate::play::Client::Version(build)).to_owned()
+    }));
+    played.extend(instances.iter().filter_map(|i| i.java_version.clone()));
+    played.sort();
+    played.dedup();
+    played
+}
+
 /// Everything that can go, with its size. Reads a lot of files: run it off the UI thread.
 pub fn scan(home: &Path, settings: &Settings, latest: Option<&str>) -> Vec<Item> {
     let instances = instances::list(home);
@@ -109,17 +126,7 @@ pub fn scan(home: &Path, settings: &Settings, latest: Option<&str>) -> Vec<Item>
         }
     }
 
-    let mut played = vec![melon_base::home::VERSION.to_string()];
-    // An older version's tree while it stands in, and the ones older Melon builds read.
-    played.extend(
-        melon_base::home::assets_version(&settings.melon_play_assets(home)).map(str::to_owned),
-    );
-    played.extend(
-        used.iter()
-            .filter_map(|build| crate::catalog::minecraft_of(build))
-            .map(str::to_owned),
-    );
-    played.extend(instances.iter().filter_map(|i| i.java_version.clone()));
+    let played = played_versions(home, &instances, &used);
     for dir in children(&settings.assets_dir(home)) {
         let version = name_of(&dir);
         let extracted = dir.join("minecraft").is_dir();
@@ -211,6 +218,36 @@ mod tests {
         )
         .unwrap();
         assert!(!crate::cdn::is_installed(&home, "0.7.4"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn only_assets_no_build_reads_are_offered() {
+        let home = scratch("cleanup-assets");
+        instances::init(&home);
+        let base = home.join("assets");
+        let settings = Settings {
+            assets_dir: Some(base.display().to_string()),
+            ..Settings::default()
+        };
+        for version in ["26.1", "26.2", "26.3", melon_base::home::VERSION] {
+            let tree = base.join(version).join("minecraft");
+            std::fs::create_dir_all(&tree).unwrap();
+            std::fs::write(tree.join("sounds.json"), "{}").unwrap();
+        }
+        // An installed 26.3 build no instance uses still reads 26.3; a pinned one reads 26.2.
+        let installed = crate::cdn::game_path(&home, "0.15.0+mc26.3");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::write(installed, "bin").unwrap();
+        let pinned = instances::create(&home, "Pinned", Engine::Melon).unwrap();
+        instances::set_version(&home, &pinned.id, Some("0.12.0+mc26.2".into())).unwrap();
+        let found = scan(&home, &settings, Some("0.15.0+mc26.3"));
+        let old: Vec<_> = found
+            .iter()
+            .filter(|i| i.kind == Kind::OldAssets)
+            .map(|i| i.label.as_str())
+            .collect();
+        assert_eq!(old, ["26.1"]);
         let _ = std::fs::remove_dir_all(home);
     }
 
