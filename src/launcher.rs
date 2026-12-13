@@ -330,6 +330,8 @@ impl RunningState {
             .and_then(|t| t.join().ok())
             .unwrap_or_else(|| Err("the download thread failed".into()));
         self.shell.recheck();
+        // A prepare may have fetched a client of a version that was not here.
+        self.shell.scan_local();
         match result {
             Ok(restart) => {
                 if restart.is_none() {

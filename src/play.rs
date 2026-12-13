@@ -306,7 +306,10 @@ mod tests {
         assert_eq!(minecraft(&f).as_deref(), Some("26.4"));
         assert_eq!(install(&f).minecraft.as_deref(), Some("26.4"));
         // No release list: the build on disk.
-        assert_eq!(minecraft(&facts(&latest, None, &old)).as_deref(), Some("26.3"));
+        assert_eq!(
+            minecraft(&facts(&latest, None, &old)).as_deref(),
+            Some("26.3")
+        );
         let pinned = instance(Some("0.14.2+mc26.3"), Engine::Melon);
         assert_eq!(
             minecraft(&facts(&pinned, Some("0.16.0+mc26.4"), &old)).as_deref(),

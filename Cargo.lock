@@ -1420,7 +1420,6 @@ dependencies = [
 [[package]]
 name = "melon-base"
 version = "0.1.2"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#61b6a46555c192bfdd52dccb16315c3ac14b7de9"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1474,7 +1473,7 @@ dependencies = [
 [[package]]
 name = "melon-services"
 version = "0.15.1+mc26.4"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#61b6a46555c192bfdd52dccb16315c3ac14b7de9"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#3af9b62bf3d93301918b3b3df829921eeaa2eefa"
 dependencies = [
  "melon-base",
  "miraculix",

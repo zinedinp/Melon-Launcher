@@ -90,9 +90,11 @@ fn played_versions(home: &Path, instances: &[Instance], used: &[String]) -> Vec<
         .into_iter()
         .chain(used.iter().cloned());
     let mut played = vec![melon_base::home::VERSION.to_string()];
-    played.extend(builds.map(|build| {
-        crate::assets::minecraft_of(&crate::play::Client::Version(build)).to_owned()
-    }));
+    played.extend(
+        builds.map(|build| {
+            crate::assets::minecraft_of(&crate::play::Client::Version(build)).to_owned()
+        }),
+    );
     played.extend(instances.iter().filter_map(|i| i.java_version.clone()));
     played.sort();
     played.dedup();

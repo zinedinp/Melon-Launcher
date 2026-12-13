@@ -383,18 +383,7 @@ impl Shell {
         let latest = catalog::latest_game();
         let installed = cdn::installed_versions(&self.home);
         let local_binary = self.settings.local_binary(&self.home).is_some();
-        let facts_of = |instance: Option<&'_ Instance>| Facts {
-            instance,
-            busy: false,
-            running: false,
-            account_locked: false,
-            assets_ready: true,
-            latest: latest.as_deref(),
-            installed: &installed,
-            local_binary,
-            java_jar: false,
-            java_runtime: false,
-        };
+        let facts_of = |instance| disk_facts(instance, latest.as_deref(), &installed, local_binary);
         // Each version's tree once: whether it is there, and whole.
         let mut trees: HashMap<String, (bool, bool)> = HashMap::new();
         let mut tree = |minecraft: &str| {
@@ -455,7 +444,12 @@ impl Shell {
         if let Some(play::Client::Version(name)) = play::target(selected) {
             wanted.push(build(&name));
         }
-        wanted.extend(latest.into_iter().chain(selected.installed.iter().map(String::as_str)).map(build));
+        wanted.extend(
+            latest
+                .into_iter()
+                .chain(selected.installed.iter().map(String::as_str))
+                .map(build),
+        );
         if selected.local_binary {
             wanted.push((melon_base::home::VERSION.to_owned(), Reason::LocalBuild));
         }
@@ -911,7 +905,12 @@ impl Shell {
             .disk
             .offers
             .iter()
-            .flat_map(|offer| offer.reasons.iter().map(|reason| offer_line(cx, &offer.version, reason)))
+            .flat_map(|offer| {
+                offer
+                    .reasons
+                    .iter()
+                    .map(|reason| offer_line(cx, &offer.version, reason))
+            })
             .chain([cx.tf("assets.new_click", &[&newest.version])])
             .collect();
         cx.tooltip(rect, &lines.join("\n"));
@@ -1267,6 +1266,27 @@ impl Shell {
 }
 
 /// The jar the assets in `assets` were prepared from, when it is still there.
+/// What Play looks at for `instance`, from what is on disk alone.
+fn disk_facts<'a>(
+    instance: Option<&'a Instance>,
+    latest: Option<&'a str>,
+    installed: &'a [String],
+    local_binary: bool,
+) -> Facts<'a> {
+    Facts {
+        instance,
+        busy: false,
+        running: false,
+        account_locked: false,
+        assets_ready: true,
+        latest,
+        installed,
+        local_binary,
+        java_jar: false,
+        java_runtime: false,
+    }
+}
+
 /// One line of the assets warning's tooltip: a version and why it is offered.
 fn offer_line(cx: &Cx, version: &str, reason: &assets::Reason) -> String {
     match reason {

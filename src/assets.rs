@@ -99,10 +99,19 @@ mod tests {
 
     #[test]
     fn each_build_reads_its_own_version() {
-        assert_eq!(minecraft_of(&Client::Version("0.15.0+mc26.3".into())), "26.3");
-        assert_eq!(minecraft_of(&Client::Version("0.16.0+mc26.4".into())), "26.4");
+        assert_eq!(
+            minecraft_of(&Client::Version("0.15.0+mc26.3".into())),
+            "26.3"
+        );
+        assert_eq!(
+            minecraft_of(&Client::Version("0.16.0+mc26.4".into())),
+            "26.4"
+        );
         assert_eq!(minecraft_of(&Client::Local), home::VERSION);
-        assert_eq!(minecraft_of(&Client::Version("0.7.5".into())), home::VERSION);
+        assert_eq!(
+            minecraft_of(&Client::Version("0.7.5".into())),
+            home::VERSION
+        );
     }
 
     #[test]
@@ -110,7 +119,11 @@ mod tests {
         let prepared = ["26.3".to_string()];
         let offers = newer_offers(
             &prepared,
-            [build("0.15.0+mc26.3"), build("0.16.0+mc26.4"), build("0.16.1+mc26.4")],
+            [
+                build("0.15.0+mc26.3"),
+                build("0.16.0+mc26.4"),
+                build("0.16.1+mc26.4"),
+            ],
         );
         assert_eq!(versions(&offers), ["26.4"]);
         assert_eq!(
