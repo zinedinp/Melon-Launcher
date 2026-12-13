@@ -77,7 +77,7 @@ impl Settings {
             return PathBuf::from(path);
         }
         let personal = home::default_assets_dir();
-        if home::is_prepared_at(&home::prepared_assets(&personal))
+        if !crate::assets::prepared_releases(&personal).is_empty()
             || home::is_prepared_at(&personal)
             || !home::is_prepared(main)
         {
@@ -87,18 +87,20 @@ impl Settings {
         }
     }
 
-    /// Where the Melon client's assets are extracted to; a jar of an older version goes to that
-    /// version's sibling folder (see [`melon_base::prepare::gather`]).
-    pub fn melon_extract(&self, main: &Path) -> PathBuf {
-        home::version_assets(&self.assets_dir(main), home::VERSION)
+    /// Where the assets of Minecraft `minecraft` are prepared: `<assets base>/<minecraft>`, beside
+    /// the other versions' folders (see [`melon_base::prepare::gather_version`]).
+    pub fn melon_extract(&self, main: &Path, minecraft: &str) -> PathBuf {
+        home::version_assets(&self.assets_dir(main), minecraft)
     }
 
-    /// The assets folder the Melon client reads: the newest prepared version's, or the flat one
-    /// of old.
-    pub fn melon_play_assets(&self, main: &Path) -> PathBuf {
+    /// The assets folder a Melon client of Minecraft `minecraft` reads: that version's, or the
+    /// flat one of old when it holds that version's tree. Never another version's.
+    pub fn melon_play_assets(&self, main: &Path, minecraft: &str) -> PathBuf {
         let base = self.assets_dir(main);
-        let versioned = home::prepared_assets(&base);
-        if !home::is_prepared_at(&versioned) && home::is_prepared_at(&base) {
+        let versioned = home::version_assets(&base, minecraft);
+        let flat_is_it = home::is_prepared_at(&base)
+            && melon_base::prepare::prepared_version(&base).as_deref() == Some(minecraft);
+        if !home::is_prepared_at(&versioned) && flat_is_it {
             base
         } else {
             versioned
@@ -166,6 +168,39 @@ mod tests {
         let again = Settings::load(&main);
         assert!(again.keep_open);
         assert_eq!(again.language(&main), Language::DeDe);
+        let _ = std::fs::remove_dir_all(main);
+    }
+
+    #[test]
+    fn each_minecraft_version_has_its_own_assets_folder() {
+        let main = crate::store::scratch("settings-assets");
+        let base = main.join("assets");
+        let settings = Settings {
+            assets_dir: Some(base.display().to_string()),
+            ..Settings::default()
+        };
+        assert_eq!(settings.melon_extract(&main, "26.4"), base.join("26.4"));
+        assert_eq!(settings.melon_extract(&main, "26.3"), base.join("26.3"));
+        // Only 26.3 prepared: a 26.4 build still reads (and waits for) its own folder.
+        let v263 = base.join("26.3");
+        std::fs::create_dir_all(v263.join("minecraft/textures")).unwrap();
+        std::fs::create_dir_all(v263.join("minecraft/lang")).unwrap();
+        std::fs::write(v263.join("minecraft/lang/en_us.json"), "{}").unwrap();
+        std::fs::write(home::prepared_marker(&v263), r#"{"version":"26.3"}"#).unwrap();
+        assert_eq!(settings.melon_play_assets(&main, "26.3"), v263);
+        assert_eq!(settings.melon_play_assets(&main, "26.4"), base.join("26.4"));
+        // A flat tree of old counts for the version its marker names only.
+        let flat = main.join("flat");
+        std::fs::create_dir_all(flat.join("minecraft/textures")).unwrap();
+        std::fs::create_dir_all(flat.join("minecraft/lang")).unwrap();
+        std::fs::write(flat.join("minecraft/lang/en_us.json"), "{}").unwrap();
+        std::fs::write(home::prepared_marker(&flat), r#"{"version":"26.3"}"#).unwrap();
+        let settings = Settings {
+            assets_dir: Some(flat.display().to_string()),
+            ..Settings::default()
+        };
+        assert_eq!(settings.melon_play_assets(&main, "26.3"), flat);
+        assert_eq!(settings.melon_play_assets(&main, "26.4"), flat.join("26.4"));
         let _ = std::fs::remove_dir_all(main);
     }
 }

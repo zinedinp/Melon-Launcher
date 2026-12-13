@@ -256,7 +256,12 @@ impl RunningState {
             return;
         }
         let home = home.to_path_buf();
-        let extract = self.shell.settings.melon_extract(&home);
+        // The version the build that plays reads; the other versions' folders stay as they are.
+        let minecraft = install
+            .minecraft
+            .clone()
+            .unwrap_or_else(|| home::VERSION.to_owned());
+        let extract = self.shell.settings.melon_extract(&home, &minecraft);
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             if install.assets {
@@ -268,7 +273,7 @@ impl RunningState {
                 };
                 // Checked against Mojang's hashes; what the jar lacks (sounds,
                 // languages, panoramas) from launchers here, else Mojang.
-                prepare::gather(&home, &extract, found, &log)?;
+                prepare::gather_version(&home, &extract, &minecraft, found, &log)?;
             }
             if let Some(version) = &install.version {
                 cdn::fetch_game(&home, version, &|progress| {

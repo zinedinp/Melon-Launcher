@@ -53,6 +53,9 @@ pub struct Install {
     pub assets: bool,
     /// The game client version to fetch.
     pub version: Option<String>,
+    /// The Minecraft release whose assets are prepared, into its own folder beside the other
+    /// versions'; `None`: `melon_base::home::VERSION`'s.
+    pub minecraft: Option<String>,
 }
 
 /// The client a Melon instance starts with.
@@ -107,6 +110,26 @@ pub fn client(facts: &Facts) -> Option<Client> {
     }
 }
 
+/// The client a Melon instance plays once a press on Play has fetched what it fetches: the
+/// pinned version, the latest for one that follows it (the newest installed while no release
+/// list is known), or the local binary.
+pub fn target(facts: &Facts) -> Option<Client> {
+    let instance = facts.instance.filter(|i| !i.is_java())?;
+    match instance.version.as_deref() {
+        Some(LOCAL_VERSION) => Some(Client::Local),
+        Some(pinned) => Some(Client::Version(pinned.to_owned())),
+        None => match facts.latest {
+            Some(latest) => Some(Client::Version(latest.to_owned())),
+            None => client(facts),
+        },
+    }
+}
+
+/// The Minecraft release whose assets the instance's [`target`] reads.
+pub fn minecraft(facts: &Facts) -> Option<String> {
+    target(facts).map(|client| crate::assets::minecraft_of(&client).to_owned())
+}
+
 /// What a press on Download or Update fetches.
 pub fn install(facts: &Facts) -> Install {
     let Some(instance) = facts.instance.filter(|i| !i.is_java()) else {
@@ -118,6 +141,7 @@ pub fn install(facts: &Facts) -> Install {
     Install {
         assets: !facts.assets_ready,
         version,
+        minecraft: minecraft(facts),
     }
 }
 
@@ -267,9 +291,35 @@ mod tests {
             install(&f),
             Install {
                 assets: true,
-                version: None
+                version: None,
+                minecraft: Some(melon_base::home::VERSION.into()),
             }
         );
+    }
+
+    #[test]
+    fn the_assets_are_those_of_the_build_that_plays() {
+        let latest = instance(None, Engine::Melon);
+        let old = ["0.15.0+mc26.3".to_string()];
+        // Following the latest: the newest published build's version, to be fetched.
+        let f = facts(&latest, Some("0.16.0+mc26.4"), &old);
+        assert_eq!(minecraft(&f).as_deref(), Some("26.4"));
+        assert_eq!(install(&f).minecraft.as_deref(), Some("26.4"));
+        // No release list: the build on disk.
+        assert_eq!(minecraft(&facts(&latest, None, &old)).as_deref(), Some("26.3"));
+        let pinned = instance(Some("0.14.2+mc26.3"), Engine::Melon);
+        assert_eq!(
+            minecraft(&facts(&pinned, Some("0.16.0+mc26.4"), &old)).as_deref(),
+            Some("26.3")
+        );
+        let local = instance(Some(LOCAL_VERSION), Engine::Melon);
+        assert_eq!(
+            minecraft(&facts(&local, Some("0.16.0+mc26.4"), &old)).as_deref(),
+            Some(melon_base::home::VERSION)
+        );
+        assert_eq!(target(&facts(&local, None, &old)), Some(Client::Local));
+        let java = instance(None, Engine::Java);
+        assert_eq!(minecraft(&facts(&java, Some("0.16.0+mc26.4"), &old)), None);
     }
 
     #[test]

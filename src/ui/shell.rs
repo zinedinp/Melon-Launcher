@@ -15,6 +15,7 @@ use super::rust_guide::RustCheck;
 use super::settings_menu::SettingsMenu;
 use super::textures::Textures;
 use super::welcome::Welcome;
+use crate::assets;
 use crate::catalog;
 use crate::cdn;
 use crate::java_play;
@@ -27,6 +28,7 @@ use melon_base::auth::accounts::{Account, Accounts};
 use melon_base::prepare::Found;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 pub const TOPBAR_H: f32 = 36.0;
@@ -123,6 +125,10 @@ pub struct Prompt {
 pub struct Disk {
     pub installed: Vec<String>,
     pub local_binary: bool,
+    /// The Minecraft release whose assets the selected instance's build reads
+    /// ([`play::minecraft`]); `melon_base::home::VERSION` for a Java instance or none.
+    pub minecraft: String,
+    /// That release's tree is prepared.
     pub assets_ready: bool,
     /// Every sound and panorama is there (`prepare::is_complete`): a
     /// download that stopped half way leaves the game mostly silent.
@@ -134,6 +140,9 @@ pub struct Disk {
     pub shared: Vec<String>,
     /// What Play would be for each Melon instance, for the tiles' badges.
     pub states: HashMap<String, PlayState>,
+    /// Minecraft versions newer than the newest prepared one that a build reads or whose jar is
+    /// here, newest first: the warning beside the settings button.
+    pub offers: Vec<assets::Offer>,
 }
 
 pub struct Shell {
@@ -167,6 +176,11 @@ pub struct Shell {
     pub rust_guide: bool,
     /// The native file dialog, open on its own thread.
     pub picker: Picker,
+    /// The Minecraft releases whose client jar is on this computer
+    /// ([`melon_base::prepare::local_releases`]), newest first.
+    local_releases: Vec<String>,
+    /// The search for them, on its own thread.
+    local_rx: Option<Receiver<Vec<String>>>,
 }
 
 /// What a line in the quick bar opens when clicked.
@@ -272,9 +286,44 @@ impl Shell {
             rust: RustCheck::default(),
             rust_guide: false,
             picker: Picker::default(),
+            local_releases: Vec::new(),
+            local_rx: None,
         };
+        shell.scan_local();
         shell.reload();
         shell
+    }
+
+    /// Looks for Minecraft clients on this computer again, off the window's thread: at the
+    /// start, and after a download (which may have fetched one).
+    pub fn scan_local(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        let home = self.home.clone();
+        let spawned = std::thread::Builder::new()
+            .name("local-releases".to_owned())
+            .spawn(move || {
+                let _ = tx.send(melon_base::prepare::local_releases(&home));
+            });
+        match spawned {
+            Ok(_) => self.local_rx = Some(rx),
+            Err(e) => melon_base::warn!("no thread to look for Minecraft clients: {e}"),
+        }
+    }
+
+    /// Takes in the search's result once it ended.
+    fn poll_local(&mut self) {
+        let Some(rx) = &self.local_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(releases) => {
+                self.local_rx = None;
+                self.local_releases = releases;
+                self.recheck();
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.local_rx = None,
+        }
     }
 
     /// Reads the instances again and keeps a valid selection.
@@ -331,46 +380,92 @@ impl Shell {
         self.checked_at = Instant::now();
         let selected = self.selected().cloned();
         let java = selected.as_ref().filter(|i| i.is_java());
+        let latest = catalog::latest_game();
+        let installed = cdn::installed_versions(&self.home);
+        let local_binary = self.settings.local_binary(&self.home).is_some();
+        let facts_of = |instance: Option<&'_ Instance>| Facts {
+            instance,
+            busy: false,
+            running: false,
+            account_locked: false,
+            assets_ready: true,
+            latest: latest.as_deref(),
+            installed: &installed,
+            local_binary,
+            java_jar: false,
+            java_runtime: false,
+        };
+        // Each version's tree once: whether it is there, and whole.
+        let mut trees: HashMap<String, (bool, bool)> = HashMap::new();
+        let mut tree = |minecraft: &str| {
+            *trees.entry(minecraft.to_owned()).or_insert_with(|| {
+                let assets = self.settings.melon_play_assets(&self.home, minecraft);
+                (
+                    melon_base::home::is_prepared_at(&assets),
+                    melon_base::prepare::is_complete(&assets),
+                )
+            })
+        };
+        let minecraft = play::minecraft(&facts_of(selected.as_ref()))
+            .unwrap_or_else(|| melon_base::home::VERSION.to_owned());
+        let (assets_ready, assets_complete) = tree(&minecraft);
+        let states = self
+            .instances
+            .iter()
+            .filter(|instance| !instance.is_java())
+            .map(|instance| {
+                let mut facts = facts_of(Some(instance));
+                let version = play::minecraft(&facts).unwrap_or_default();
+                let (ready, complete) = tree(&version);
+                facts.assets_ready = ready && complete;
+                (instance.id.clone(), play::play_state(&facts))
+            })
+            .collect();
+        let offers = self.offers(&facts_of(selected.as_ref()), latest.as_deref());
         self.disk = Disk {
-            installed: cdn::installed_versions(&self.home),
-            local_binary: self.settings.local_binary(&self.home).is_some(),
-            assets_ready: melon_base::home::is_prepared_at(
-                &self.settings.melon_play_assets(&self.home),
-            ),
-            assets_complete: melon_base::prepare::is_complete(
-                &self.settings.melon_play_assets(&self.home),
-            ),
+            local_binary,
+            minecraft,
+            assets_ready,
+            assets_complete,
             java_jar: java.is_some_and(|i| java_play::locate(&self.home, i).is_some()),
             java_runtime: java.is_some_and(|i| java::resolve(&self.settings, i).is_some()),
             last_server: selected
                 .as_ref()
                 .and_then(|i| instances::last_server(&i.path)),
             shared: shared::list(&self.home),
-            states: HashMap::new(),
+            states,
+            offers,
+            installed,
         };
-        let latest = catalog::latest_game();
-        let disk = &self.disk;
-        let states = self
-            .instances
-            .iter()
-            .filter(|instance| !instance.is_java())
-            .map(|instance| {
-                let facts = Facts {
-                    instance: Some(instance),
-                    busy: false,
-                    running: false,
-                    account_locked: false,
-                    assets_ready: disk.assets_ready && disk.assets_complete,
-                    latest: latest.as_deref(),
-                    installed: &disk.installed,
-                    local_binary: disk.local_binary,
-                    java_jar: false,
-                    java_runtime: false,
-                };
-                (instance.id.clone(), play::play_state(&facts))
-            })
-            .collect();
-        self.disk.states = states;
+    }
+
+    /// The Minecraft versions newer than the newest prepared one: read by an installed build,
+    /// the selected instance's, the newest published one or the local binary, or with a client
+    /// jar on this computer.
+    fn offers(&self, selected: &Facts, latest: Option<&str>) -> Vec<assets::Offer> {
+        use assets::Reason;
+        let build = |name: &str| {
+            let client = play::Client::Version(name.to_owned());
+            (
+                assets::minecraft_of(&client).to_owned(),
+                Reason::Build(name.to_owned()),
+            )
+        };
+        let mut wanted: Vec<(String, Reason)> = Vec::new();
+        if let Some(play::Client::Version(name)) = play::target(selected) {
+            wanted.push(build(&name));
+        }
+        wanted.extend(latest.into_iter().chain(selected.installed.iter().map(String::as_str)).map(build));
+        if selected.local_binary {
+            wanted.push((melon_base::home::VERSION.to_owned(), Reason::LocalBuild));
+        }
+        wanted.extend(
+            self.local_releases
+                .iter()
+                .map(|version| (version.clone(), Reason::FoundHere)),
+        );
+        let prepared = assets::prepared_releases(&self.settings.assets_dir(&self.home));
+        assets::newer_offers(&prepared, wanted)
     }
 
     pub fn javas(&mut self) -> &[java::Runtime] {
@@ -539,7 +634,13 @@ impl Shell {
                 let found = self
                     .disk
                     .assets_ready
-                    .then(|| prepare_jar(&self.settings.melon_play_assets(&self.home)))
+                    .then(|| {
+                        prepare_jar(
+                            &self
+                                .settings
+                                .melon_play_assets(&self.home, &self.disk.minecraft),
+                        )
+                    })
                     .flatten();
                 out.push(Action::Install(play::install(&facts), found));
             }
@@ -564,6 +665,7 @@ impl Shell {
 
     /// One frame: draws the window and returns what the launcher should do.
     pub fn frame(&mut self, cx: &mut Cx, status: &Status, modal: bool) -> Vec<Action> {
+        self.poll_local();
         if self.checked_at.elapsed() >= RECHECK {
             self.recheck();
         }
@@ -761,10 +863,11 @@ impl Shell {
             self.page = Page::Settings;
         }
         cx.tooltip(gear, cx.t("settings.title"));
+        let left = self.assets_warning(cx, gear.x, status, out);
 
         let account_x = ((width - ACCOUNT_W) / 2.0)
             .floor()
-            .min(gear.x - GAP - ACCOUNT_W)
+            .min(left - GAP - ACCOUNT_W)
             .max(PAD);
         let account = Rect::new(account_x, 5.0, ACCOUNT_W, 26.0);
         self.account_switcher(cx, account, status);
@@ -776,6 +879,43 @@ impl Shell {
             TOPBAR_H,
         );
         self.info(cx, info, status, out);
+    }
+
+    /// The warning left of the settings button (whose left edge is `right`) while a newer
+    /// Minecraft version's assets can be prepared: a click prepares the newest into its own
+    /// folder beside the others, as Download does. Returns the left edge of what it drew.
+    fn assets_warning(
+        &mut self,
+        cx: &mut Cx,
+        right: f32,
+        status: &Status,
+        out: &mut Vec<Action>,
+    ) -> f32 {
+        let Some(newest) = self.disk.offers.first() else {
+            return right;
+        };
+        let rect = Rect::new(right - GAP - 24.0, 6.0, 24.0, 24.0);
+        let free = !status.busy;
+        if cx.button(rect, "", Btn::NORMAL.enabled(free)) {
+            let install = Install {
+                assets: true,
+                version: None,
+                minecraft: Some(newest.version.clone()),
+            };
+            // No jar handed over: the prepare looks for that version's own, else Mojang's.
+            out.push(Action::Install(install, None));
+        }
+        let color = if free { theme::WARN } else { theme::FAINT };
+        cx.icon_centered(icons::WARNING, rect, color);
+        let lines: Vec<String> = self
+            .disk
+            .offers
+            .iter()
+            .flat_map(|offer| offer.reasons.iter().map(|reason| offer_line(cx, &offer.version, reason)))
+            .chain([cx.tf("assets.new_click", &[&newest.version])])
+            .collect();
+        cx.tooltip(rect, &lines.join("\n"));
+        rect.x
     }
 
     /// The selected account, with the list of accounts and the way into the account menu.
@@ -1127,6 +1267,15 @@ impl Shell {
 }
 
 /// The jar the assets in `assets` were prepared from, when it is still there.
+/// One line of the assets warning's tooltip: a version and why it is offered.
+fn offer_line(cx: &Cx, version: &str, reason: &assets::Reason) -> String {
+    match reason {
+        assets::Reason::Build(build) => cx.tf("assets.new_build", &[version, build]),
+        assets::Reason::LocalBuild => cx.tf("assets.new_local_build", &[version]),
+        assets::Reason::FoundHere => cx.tf("assets.new_found", &[version]),
+    }
+}
+
 fn prepare_jar(assets: &std::path::Path) -> Option<melon_base::prepare::Found> {
     melon_base::prepare::prepared_jar(assets).map(melon_base::prepare::from_jar)
 }
