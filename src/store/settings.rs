@@ -52,6 +52,38 @@ pub struct Settings {
     /// The minisign public key that CDN signs with; the official key when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cdn_public_key: Option<String>,
+    /// The graphics API Melon starts with (`--api`); Melon's own choice when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphics_api: Option<GraphicsApi>,
+}
+
+/// The graphics APIs a Melon client draws with: vanilla's `PreferredGraphicsApi`, which Melon
+/// sets at start instead of in its video settings.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphicsApi {
+    Vulkan,
+    OpenGl,
+}
+
+impl GraphicsApi {
+    pub const ALL: [Self; 2] = [Self::Vulkan, Self::OpenGl];
+
+    /// The name the client's `--api` takes.
+    pub const fn flag(self) -> &'static str {
+        match self {
+            Self::Vulkan => "vulkan",
+            Self::OpenGl => "opengl",
+        }
+    }
+
+    /// The name shown in the settings.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Vulkan => "Vulkan",
+            Self::OpenGl => "OpenGL",
+        }
+    }
 }
 
 impl Settings {
@@ -157,6 +189,7 @@ mod tests {
             assets_dir: Some("D:/assets".into()),
             keep_open: true,
             language: Some("de_de".into()),
+            graphics_api: Some(GraphicsApi::OpenGl),
             ..Settings::default()
         };
         settings.save(&main);
@@ -164,10 +197,18 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(json["instance"], "survival");
         assert_eq!(json["assets_dir"], "D:/assets");
+        assert_eq!(json["graphics_api"], GraphicsApi::OpenGl.flag());
         assert_eq!(settings.assets_dir(&main), PathBuf::from("D:/assets"));
         let again = Settings::load(&main);
         assert!(again.keep_open);
         assert_eq!(again.language(&main), Language::DeDe);
+        assert_eq!(again.graphics_api, Some(GraphicsApi::OpenGl));
+        assert!(
+            !serde_json::to_string(&Settings::default())
+                .unwrap()
+                .contains("graphics_api"),
+            "Melon's own choice stays unwritten"
+        );
         let _ = std::fs::remove_dir_all(main);
     }
 

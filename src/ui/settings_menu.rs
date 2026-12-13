@@ -15,6 +15,7 @@ use crate::lang::LANGUAGES;
 use crate::play::Install;
 use crate::self_update;
 use crate::store::cleanup::{self, Item};
+use crate::store::settings::GraphicsApi;
 use crate::store::settings::Settings;
 use crate::store::shared;
 use std::path::{Path, PathBuf};
@@ -287,6 +288,8 @@ impl Shell {
         }
         y += ROW + 10.0;
 
+        y = self.graphics_api_setting(cx, x, y, w);
+
         y = cx.section(cx.t("settings.updates"), x, y, w);
         let update = catalog::launcher_update();
         let (text, color) = match &update {
@@ -313,6 +316,47 @@ impl Shell {
                 update_launcher(out);
             }
         }
+    }
+
+    /// The API Melon starts with: vanilla's Video Settings "Graphics API", which the game shows
+    /// greyed out and points here for. Returns the next row's top.
+    fn graphics_api_setting(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32) -> f32 {
+        let mut y = cx.section(cx.t("settings.graphics_api"), x, y, w);
+        let current = self
+            .settings
+            .graphics_api
+            .and_then(|api| GraphicsApi::ALL.iter().position(|&a| a == api))
+            .map_or(0, |i| i + 1);
+        let default = cx.t("settings.graphics_api_default").to_owned();
+        let label = match current {
+            0 => default.clone(),
+            i => GraphicsApi::ALL[i - 1].name().to_owned(),
+        };
+        let picked = cx.dropdown(
+            "graphics_api",
+            Rect::new(x, y, 200.0, 16.0),
+            &label,
+            true,
+            move || {
+                let names = std::iter::once(default)
+                    .chain(GraphicsApi::ALL.iter().map(|api| api.name().to_owned()))
+                    .collect();
+                (names, Some(current))
+            },
+        );
+        if let Some(index) = picked.filter(|&i| i != current) {
+            self.settings.graphics_api = index.checked_sub(1).map(|i| GraphicsApi::ALL[i]);
+            self.save_settings();
+        }
+        y += 16.0 + 4.0;
+        y += cx.paragraph(
+            cx.t("settings.graphics_api_note"),
+            x,
+            y,
+            w - 30.0,
+            theme::DIM,
+        );
+        y + 10.0
     }
 
     fn settings_java(&mut self, cx: &mut Cx, page: Rect) {

@@ -573,6 +573,9 @@ fn spawn_game(
         if let Some(address) = &request.join {
             cmd.args(["--join", address]);
         }
+        if let Some(api) = settings.graphics_api {
+            cmd.args(["--api", api.flag()]);
+        }
         if validation || settings.validation {
             cmd.arg("--vulkan-validation");
         }
