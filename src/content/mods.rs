@@ -424,6 +424,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_both_mod_a_client_may_lack_reads() {
+        let dir = crate::store::scratch("mods-client-optional");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let both = manifest("glance", "side = \"both\"\nclient = \"optional\"")
+            .replace("api = 1", "api = 2");
+        zip_with(&dir.join("mods/glance.zip"), &both);
+        let found = list(&dir);
+        let manifest = found[0].manifest.as_ref().unwrap();
+        assert_eq!(manifest.info.side, Side::Both);
+        assert_eq!(
+            manifest.info.client,
+            pumpkin_mod::manifest::ClientNeed::Optional
+        );
+        assert!(foreign(&found[0]).is_none());
+        assert!(problems(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_fitting_zip_keeps_its_id_on() {
         let dir = crate::store::scratch("mods-foreign-twin");
         std::fs::create_dir_all(dir.join("mods")).unwrap();
