@@ -571,7 +571,23 @@ impl Shell {
         if let Some(path) = chosen {
             self.set_assets_folder(&path);
         }
-        cx.paragraph(cx.t("assets.path_note"), x, y + 26.0, w, theme::DIM);
+        y += 26.0;
+        y += cx.paragraph(cx.t("assets.path_note"), x, y, w, theme::DIM) + 12.0;
+
+        y = cx.section(cx.t("assets.music"), x, y, w);
+        let download = !self.settings.music_on_demand;
+        let row = Rect::new(x, y, w, ROW);
+        if cx.toggle_row(row, cx.t("assets.music_download"), download, true) {
+            self.settings.music_on_demand = download;
+            self.save_settings();
+        }
+        cx.paragraph(
+            cx.t("assets.music_note"),
+            x,
+            y + ROW - 4.0,
+            w - 30.0,
+            theme::DIM,
+        );
     }
 
     fn settings_shared(&mut self, cx: &mut Cx, page: Rect, status: &Status) {

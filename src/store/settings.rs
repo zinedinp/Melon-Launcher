@@ -55,6 +55,9 @@ pub struct Settings {
     /// The graphics API Melon starts with (`--api`); Melon's own choice when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graphics_api: Option<GraphicsApi>,
+    /// Read by the client: songs only come when they first play, not all at its start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub music_on_demand: bool,
 }
 
 /// The graphics APIs a Melon client draws with: vanilla's `PreferredGraphicsApi`, which Melon
