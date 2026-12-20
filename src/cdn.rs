@@ -1,8 +1,8 @@
 //! Where published Melon binaries live on the CDN and on disk.
 
+use crate::download::{download_checked, file_digest, patient};
 use crate::store::settings::Settings;
-use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use sha2::Sha256;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -97,8 +97,6 @@ const UA: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/zinedinp/Melon-Launcher)"
 );
-const GET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// CDN folder for this build's OS and arch (`linux-x86-64`, `windows-x86-64`, …).
 pub fn platform_folder() -> &'static str {
@@ -281,25 +279,11 @@ pub fn parse_sha256_line(text: &str) -> Option<String> {
 }
 
 pub fn sha256_file(path: &Path) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Some(hex(hasher.finalize().as_ref()))
+    file_digest::<Sha256>(path).ok()
 }
 
 pub fn fetch_text(url: &str) -> Result<String, String> {
-    let mut response = ureq::get(url)
-        .header("User-Agent", UA)
-        .config()
-        .timeout_global(Some(GET_TIMEOUT))
-        .build()
+    let mut response = patient(ureq::get(url).header("User-Agent", UA))
         .call()
         .map_err(|e| e.to_string())?;
     if !response.status().is_success() {
@@ -319,87 +303,6 @@ pub fn download_verified(
     progress: &dyn Fn(Progress),
 ) -> Result<(), String> {
     download_checked::<Sha256>(url, UA, dest, Some(expected), progress)
-}
-
-/// Downloads `url` to `dest` through a `.part` file; with `expected`, the hex digest `D` of the
-/// bytes has to match it. A refusal carries the start of the server's answer.
-pub fn download_checked<D: Digest>(
-    url: &str,
-    user_agent: &str,
-    dest: &Path,
-    expected: Option<&str>,
-    progress: &dyn Fn(Progress),
-) -> Result<(), String> {
-    let mut response = ureq::get(url)
-        .header("User-Agent", user_agent)
-        .config()
-        .timeout_global(Some(DOWNLOAD_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .call()
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        let text = response.body_mut().read_to_string().unwrap_or_default();
-        let text: String = text.trim().chars().take(160).collect();
-        return Err(match text.is_empty() || text.starts_with('<') {
-            true => format!("http {}", response.status()),
-            false => format!("http {}: {text}", response.status()),
-        });
-    }
-    let total = response.body().content_length();
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    let part = dest.with_extension("part");
-    let result = (|| {
-        let mut reader = response.into_body().into_reader();
-        let mut file =
-            std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        let mut hasher = D::new();
-        let mut buf = [0u8; 64 * 1024];
-        let mut done = 0u64;
-        let mut last_report = 0u64;
-        loop {
-            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            file.write_all(&buf[..n])
-                .map_err(|e| format!("{}: {e}", part.display()))?;
-            done += n as u64;
-            if done.saturating_sub(last_report) >= 262_144 {
-                last_report = done;
-                progress(Progress {
-                    line: format_progress(done, total),
-                    bytes: total.filter(|t| *t > 0).map(|t| (done, t)),
-                });
-            }
-        }
-        file.flush()
-            .map_err(|e| format!("{}: {e}", part.display()))?;
-        let have = hex(hasher.finalize().as_ref());
-        if let Some(expected) = expected
-            && !have.eq_ignore_ascii_case(expected)
-        {
-            return Err(format!("hash mismatch (got {have})"));
-        }
-        Ok(())
-    })();
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&part);
-        return Err(e);
-    }
-    std::fs::rename(&part, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    Ok(())
-}
-
-fn format_progress(done: u64, total: Option<u64>) -> String {
-    let mb = |n: u64| n as f64 / 1_048_576.0;
-    match total {
-        Some(total) if total > 0 => format!("{:.1} / {:.1} MB", mb(done), mb(total)),
-        _ => format!("{:.1} MB", mb(done)),
-    }
 }
 
 pub fn hex(bytes: &[u8]) -> String {

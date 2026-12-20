@@ -7,13 +7,13 @@ pub mod modrinth;
 pub mod pumpkin;
 
 use crate::cdn::{self, Progress};
+use crate::download::{download_checked, patient};
 use serde::de::DeserializeOwned;
 use sha2::Digest;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 /// Who asks, as Modrinth wants it: the project, its version and where to find it.
 pub const UA: &str = concat!(
@@ -21,7 +21,6 @@ pub const UA: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (github.com/zinedinp/Melon-Launcher)"
 );
-const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most icon bytes read.
 const ICON_LIMIT: u64 = 2 * 1024 * 1024;
 /// Icons fetched at the same time.
@@ -33,22 +32,13 @@ pub fn get_json<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Resul
     for (key, value) in query {
         request = request.query(*key, *value);
     }
-    let mut response = request
-        .config()
-        .timeout_global(Some(TIMEOUT))
-        .build()
-        .call()
-        .map_err(|e| e.to_string())?;
+    let mut response = patient(request).call().map_err(|e| e.to_string())?;
     response.body_mut().read_json().map_err(|e| e.to_string())
 }
 
 /// GETs `url`'s bytes, at most `limit` of them.
 fn get_bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let mut response = ureq::get(url)
-        .header("User-Agent", UA)
-        .config()
-        .timeout_global(Some(TIMEOUT))
-        .build()
+    let mut response = patient(ureq::get(url).header("User-Agent", UA))
         .call()
         .map_err(|e| e.to_string())?;
     response
@@ -66,7 +56,7 @@ pub fn download(
     sha512: Option<&str>,
     progress: &dyn Fn(Progress),
 ) -> Result<(), String> {
-    cdn::download_checked::<sha2::Sha512>(url, UA, dest, sha512, progress)
+    download_checked::<sha2::Sha512>(url, UA, dest, sha512, progress)
 }
 
 /// Downloads `url` to `dest`, which has to have the SHA-256 `sha256`.
@@ -76,7 +66,7 @@ pub fn download_sha256(
     sha256: &str,
     progress: &dyn Fn(Progress),
 ) -> Result<(), String> {
-    cdn::download_checked::<sha2::Sha256>(url, UA, dest, Some(sha256), progress)
+    download_checked::<sha2::Sha256>(url, UA, dest, Some(sha256), progress)
 }
 
 /// `name` made safe as a file name: no separators, no reserved characters.

@@ -6,6 +6,7 @@ mod authlib;
 mod catalog;
 mod cdn;
 mod content;
+mod download;
 mod java_play;
 mod lang;
 mod launcher;
