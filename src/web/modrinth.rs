@@ -1,14 +1,18 @@
 //! Modrinth (`api.modrinth.com/v2`): shader packs for OptiFine and Iris, searched and downloaded
 //! with their SHA-512 checked.
 
-use super::{Job, get_json, safe_file_name};
+use super::{Job, get_json, post_json, safe_file_name};
 use crate::content::sources::{Record, Site, Sources};
+use crate::download::file_digest;
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 const API: &str = "https://api.modrinth.com/v2";
 /// The shader search on the website.
 pub const SITE: &str = "https://modrinth.com/discover/shaders";
+/// A pack's own page, followed by its slug.
+const PAGES: &str = "https://modrinth.com/shader/";
 /// Results per page.
 pub const PAGE: usize = 24;
 /// The pack formats Melon reads, as Modrinth's loaders.
@@ -44,7 +48,7 @@ pub struct Hit {
 impl Hit {
     /// The project's page.
     pub fn page(&self) -> String {
-        format!("https://modrinth.com/shader/{}", self.slug)
+        format!("{PAGES}{}", self.slug)
     }
 
     /// The formats it is made for, as shown: "iris, optifine".
@@ -162,6 +166,63 @@ pub fn install(dir: PathBuf, hit: Hit, game: String) -> Job<PathBuf> {
         Sources::add(&dir, &name, record).map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok(dest)
     })
+}
+
+/// A version as a lookup by hash gives it.
+#[derive(Debug, Deserialize)]
+struct Owner {
+    project_id: String,
+    version_number: String,
+    #[serde(default)]
+    loaders: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Project {
+    id: String,
+    slug: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    icon_url: Option<String>,
+}
+
+/// The records of those of `packs` (file name and path) that Modrinth knows by their SHA-512.
+pub fn identify(packs: &[(String, PathBuf)]) -> Result<Vec<(String, Record)>, String> {
+    let hashes: Vec<(&str, String)> = packs
+        .iter()
+        .filter_map(|(file, path)| Some((file.as_str(), file_digest::<sha2::Sha512>(path).ok()?)))
+        .collect();
+    let sums: Vec<&str> = hashes.iter().map(|(_, sum)| sum.as_str()).collect();
+    let owners: HashMap<String, Owner> = post_json(
+        &format!("{API}/version_files"),
+        &serde_json::json!({ "hashes": sums, "algorithm": "sha512" }),
+    )?;
+    if owners.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<&str> = owners.values().map(|o| o.project_id.as_str()).collect();
+    let ids = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
+    let projects: Vec<Project> = get_json(&format!("{API}/projects"), &[("ids", &ids)])?;
+    Ok(hashes
+        .iter()
+        .filter_map(|(file, sum)| {
+            let owner = owners.get(sum)?;
+            let project = projects.iter().find(|p| p.id == owner.project_id)?;
+            let record = Record {
+                site: Site::Modrinth,
+                project: project.id.clone(),
+                title: project.title.clone(),
+                description: project.description.clone(),
+                version: owner.version_number.clone(),
+                api: Some(owner.loaders.join(", ")),
+                icon_url: project.icon_url.clone(),
+                page: Some(format!("{PAGES}{}", project.slug)),
+            };
+            Some(((*file).to_owned(), record))
+        })
+        .collect())
 }
 
 #[cfg(test)]

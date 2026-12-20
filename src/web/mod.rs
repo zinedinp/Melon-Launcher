@@ -2,6 +2,7 @@
 //! plugins and Modrinth for shader packs. Anonymous requests only; every call runs off the
 //! window's thread.
 
+pub mod identify;
 pub mod melon;
 pub mod modrinth;
 pub mod pumpkin;
@@ -33,6 +34,14 @@ pub fn get_json<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Resul
         request = request.query(*key, *value);
     }
     let mut response = patient(request).call().map_err(|e| e.to_string())?;
+    response.body_mut().read_json().map_err(|e| e.to_string())
+}
+
+/// POSTs `body` to `url` as JSON and reads the JSON answer.
+fn post_json<T: DeserializeOwned>(url: &str, body: &serde_json::Value) -> Result<T, String> {
+    let mut response = patient(ureq::post(url).header("User-Agent", UA))
+        .send_json(body)
+        .map_err(|e| e.to_string())?;
     response.body_mut().read_json().map_err(|e| e.to_string())
 }
 

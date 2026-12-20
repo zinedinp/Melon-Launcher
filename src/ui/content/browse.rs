@@ -13,10 +13,14 @@ use crate::web::{Job, melon, modrinth, pumpkin};
 use std::path::{Path, PathBuf};
 
 const MORE_H: f32 = 28.0;
+/// The line over "Load more" saying why that failed.
+const FAILED_H: f32 = 12.0;
 
 /// One search: its field, its choices and what came back.
 struct Search<T> {
     field: Option<TextField>,
+    /// The text the results are for.
+    text: String,
     results: Vec<T>,
     job: Option<Job<(Vec<T>, bool)>>,
     /// The running search adds a page instead of starting over.
@@ -35,6 +39,7 @@ impl<T> Default for Search<T> {
     fn default() -> Self {
         Self {
             field: None,
+            text: String::new(),
             results: Vec::new(),
             job: None,
             appending: false,
@@ -49,11 +54,12 @@ impl<T> Default for Search<T> {
 }
 
 impl<T: Send + 'static> Search<T> {
-    fn text(&self) -> String {
-        self.field
-            .as_ref()
-            .map(|f| f.value().trim().to_owned())
-            .unwrap_or_default()
+    /// The text to search for: what the field holds now, or for `more` what it held before.
+    fn text(&mut self, more: bool) -> String {
+        if !more && let Some(field) = &self.field {
+            self.text = field.value().trim().to_owned();
+        }
+        self.text.clone()
     }
 
     fn start(
@@ -75,11 +81,11 @@ impl<T: Send + 'static> Search<T> {
             return;
         };
         self.job = None;
+        if !std::mem::take(&mut self.appending) {
+            self.results.clear();
+        }
         match done {
             Ok((items, more)) => {
-                if !self.appending {
-                    self.results.clear();
-                }
                 self.results.extend(items);
                 self.more = more;
             }
@@ -129,6 +135,10 @@ impl ContentMenu {
         self.browse.plugins.poll();
         self.browse.shaders.poll();
         self.poll_export(cx);
+        if self.identify.poll() {
+            self.contents.reload();
+        }
+        self.identify.ask(&self.contents);
         let mut finished = Vec::new();
         self.browse
             .installing
@@ -236,14 +246,14 @@ impl ContentMenu {
             theme::FAINT,
         );
 
-        let installed = &self.contents.mods;
+        let entries = &self.contents.mods;
         let cards: Vec<Card> = self
             .browse
             .mods
             .results
             .iter()
             .map(|m| {
-                let own = installed
+                let own = entries
                     .iter()
                     .filter_map(|e| e.installed.as_ref()?.manifest.as_ref().ok())
                     .find(|own| own.id() == m.id);
@@ -271,7 +281,7 @@ impl ContentMenu {
                     icon: m.icon_url().map_or(Icon::None, Icon::Url),
                     page: Some(m.page()),
                     installed: current,
-                    update: own.is_some() && !current,
+                    update: !current && entries.iter().any(|e| e.id.as_ref() == Some(&m.id)),
                 }
             })
             .collect();
@@ -391,7 +401,8 @@ impl ContentMenu {
                 icon: p.preview_url.clone().map_or(Icon::None, Icon::Url),
                 page: None,
                 installed: plugins.iter().any(|e| {
-                    e.file == p.file_name()
+                    e.market == Some(p.id)
+                        || e.file == p.file_name()
                         || e.source
                             .as_ref()
                             .is_some_and(|r| r.site == Site::Pumpkin && r.project == p.public_id)
@@ -576,23 +587,21 @@ impl ContentMenu {
         let (searching, appending, more, error, ran) = state;
         cx.frame(list, theme::FIELD, theme::EDGE);
         let inner = Rect::new(list.x + 1.0, list.y + 1.0, list.w - 2.0, list.h - 2.0);
-        let message = match (
-            &error,
-            searching && !appending,
-            cards.is_empty() && ran && !searching,
-        ) {
-            (Some(error), _, _) => Some((cx.tf("browse.failed", &[error]), theme::DANGER)),
-            (None, true, _) => Some((cx.t("browse.loading").to_owned(), theme::DIM)),
-            (None, false, true) => Some((cx.t("browse.nothing").to_owned(), theme::DIM)),
-            _ => None,
-        };
-        if let Some((text, color)) = message {
-            cx.paragraph(&text, inner.x + 8.0, inner.y + 10.0, inner.w - 16.0, color);
-            if cards.is_empty() || !appending {
-                return None;
-            }
+        let failed = error.map(|error| cx.tf("browse.failed", &[&error]));
+        if cards.is_empty() || (searching && !appending) {
+            let (text, color) = match &failed {
+                Some(failed) => (failed.as_str(), theme::DANGER),
+                None if searching || !ran => (cx.t("browse.loading"), theme::DIM),
+                None => (cx.t("browse.nothing"), theme::DIM),
+            };
+            cx.paragraph(text, inner.x + 8.0, inner.y + 10.0, inner.w - 16.0, color);
+            return None;
         }
-        let footer = if more || appending { MORE_H } else { 0.0 };
+        let footer = match (&failed, more) {
+            (Some(_), _) => MORE_H + FAILED_H,
+            (None, true) => MORE_H,
+            (None, false) => 0.0,
+        };
         let content_h = cards.len() as f32 * ROW_H + footer;
         let top = scroll.begin(cx, inner, content_h);
         let mut ask = None;
@@ -656,7 +665,11 @@ impl ContentMenu {
             cx.small_label(&card.by, text_x, row.y + 29.0, text_w, theme::FAINT);
         }
         if footer > 0.0 {
-            let y = top + cards.len() as f32 * ROW_H + 5.0;
+            let mut y = top + cards.len() as f32 * ROW_H + 5.0;
+            if let Some(failed) = &failed {
+                cx.small_label(failed, inner.x + 8.0, y, inner.w - 16.0, theme::DANGER);
+                y += FAILED_H;
+            }
             let rect = Rect::new(inner.x + (inner.w - 140.0) / 2.0, y, 140.0, BUTTON_H);
             let label = if appending {
                 cx.t("browse.loading")
@@ -673,13 +686,13 @@ impl ContentMenu {
 }
 
 fn start_mods(search: &mut Search<melon::Mod>) {
-    let text = search.text();
+    let text = search.text(false);
     let category = search.choice.checked_sub(1).map(|i| melon::CATEGORIES[i].0);
     search.start(false, move || Ok((melon::search(&text, category)?, false)));
 }
 
 fn start_plugins(search: &mut Search<pumpkin::Plugin>, more: bool) {
-    let text = search.text();
+    let text = search.text(more);
     let category = search.choice.checked_sub(1).map(|i| pumpkin::CATEGORIES[i]);
     let page = if more {
         search.results.len() / pumpkin::PAGE + 1
@@ -694,7 +707,7 @@ fn start_plugins(search: &mut Search<pumpkin::Plugin>, more: bool) {
 }
 
 fn start_shaders(search: &mut Search<modrinth::Hit>, more: bool) {
-    let text = search.text();
+    let text = search.text(more);
     let index = modrinth::SORTS[search.choice].0;
     let offset = if more { search.results.len() } else { 0 };
     let game = search.game_only.then_some(melon_base::home::VERSION);
@@ -703,4 +716,31 @@ fn start_shaders(search: &mut Search<modrinth::Hit>, more: bool) {
         let more = offset + results.hits.len() < results.total_hits;
         Ok((results.hits, more))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finish(search: &mut Search<u32>) {
+        while search.job.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            search.poll();
+        }
+    }
+
+    #[test]
+    fn a_search_ends_after_its_last_page() {
+        let mut search = Search::default();
+        search.start(false, || Ok((vec![1, 2], true)));
+        finish(&mut search);
+        search.start(true, || Err("offline".to_owned()));
+        assert!(search.appending);
+        finish(&mut search);
+        assert_eq!((search.results.len(), search.more), (2, true), "try again");
+        search.start(true, || Ok((vec![3], false)));
+        finish(&mut search);
+        assert_eq!(search.results, [1, 2, 3]);
+        assert!(!search.appending && !search.more && search.error.is_none());
+    }
 }

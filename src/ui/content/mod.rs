@@ -15,6 +15,7 @@ use super::textures::{self, Textures};
 use crate::content::hashes::{Hash, Hashes};
 use crate::content::{Contents, Icon, Kind};
 use crate::web::Icons;
+use crate::web::identify::Identify;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tabs::Segment;
@@ -23,6 +24,8 @@ use tabs::Segment;
 const NOTE: Duration = Duration::from_secs(4);
 /// How long a second press confirms a delete.
 const CONFIRM: Duration = Duration::from_secs(3);
+/// How often the instance's folders are looked at for changes from outside.
+const WATCH: Duration = Duration::from_secs(1);
 
 /// What a tab shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +52,8 @@ pub struct ContentMenu {
     hashes: Hashes,
     icons: Icons,
     browse: browse::Browse,
+    identify: Identify,
+    watched_at: Instant,
     export: export::ExportView,
     /// A short message: copied, installed, failed.
     note: Option<(String, bool, Instant)>,
@@ -68,6 +73,8 @@ impl ContentMenu {
             hashes: Hashes::default(),
             icons: Icons::new(home),
             browse: browse::Browse::default(),
+            identify: Identify::default(),
+            watched_at: Instant::now(),
             export: export::ExportView::default(),
             note: None,
             page: None,
@@ -96,6 +103,15 @@ impl ContentMenu {
         self.kind = kind;
         self.view = View::Installed;
         self.page = None;
+        self.contents.reload();
+    }
+
+    /// Takes in what was put into or taken out of the folders by hand.
+    pub fn watch(&mut self) {
+        if self.watched_at.elapsed() >= WATCH {
+            self.contents.reload_changed();
+            self.watched_at = Instant::now();
+        }
     }
 
     pub fn count(&self, kind: Kind) -> usize {
@@ -260,6 +276,7 @@ impl Shell {
         let reload = Rect::new(open.x - 2.0 - BUTTON_H, button_y, BUTTON_H, BUTTON_H);
         if cx.button(reload, "", Btn::GHOST.icon(icons::UPDATE)) {
             menu.contents.reload();
+            menu.identify.forget();
             menu.page = None;
         }
         cx.tooltip(reload, cx.t("content.reload"));

@@ -53,6 +53,20 @@ impl Plugin {
     pub fn file_name(&self) -> String {
         safe_file_name(&format!("{}.wasm", self.name.replace(' ', "_")))
     }
+
+    /// What is recorded of it once it is installed.
+    fn record(&self) -> Record {
+        Record {
+            site: Site::Pumpkin,
+            project: self.public_id.clone(),
+            title: self.name.clone(),
+            description: description(&self.public_id),
+            version: self.version.clone(),
+            api: self.api_version.clone(),
+            icon_url: self.preview_url.clone(),
+            page: None,
+        }
+    }
 }
 
 /// Free plugins for Melon's plugin API matching `text`, page `page` (from 1).
@@ -69,6 +83,12 @@ pub fn search(text: &str, category: Option<&str>, page: usize) -> Result<Vec<Plu
         query.push(("category", category));
     }
     get_json(&format!("{REST}/plugins"), &query)
+}
+
+/// The record of the market's plugin `id`, called `name`; none when it is no longer listed.
+pub fn identify(id: i64, name: &str) -> Result<Option<Record>, String> {
+    let found: Vec<Plugin> = get_json(&format!("{REST}/plugins"), &[("q", name)])?;
+    Ok(found.iter().find(|p| p.id == id).map(Plugin::record))
 }
 
 #[derive(Deserialize)]
@@ -111,17 +131,8 @@ pub fn install(dir: PathBuf, plugin: Plugin) -> Job<PathBuf> {
             None,
             progress,
         )?;
-        let record = Record {
-            site: Site::Pumpkin,
-            project: plugin.public_id.clone(),
-            title: plugin.name.clone(),
-            description: description(&plugin.public_id),
-            version: plugin.version.clone(),
-            api: plugin.api_version.clone(),
-            icon_url: plugin.preview_url.clone(),
-            page: None,
-        };
-        Sources::add(&dir, &file, record).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Sources::add(&dir, &file, plugin.record())
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok(dest)
     })
 }

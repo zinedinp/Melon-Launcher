@@ -660,6 +660,7 @@ impl Shell {
     /// One frame: draws the window and returns what the launcher should do.
     pub fn frame(&mut self, cx: &mut Cx, status: &Status, modal: bool) -> Vec<Action> {
         self.poll_local();
+        self.content.watch();
         if self.checked_at.elapsed() >= RECHECK {
             self.recheck();
         }

@@ -73,6 +73,8 @@ pub struct Entry {
     pub config: Option<PathBuf>,
     /// A mod's id.
     pub id: Option<String>,
+    /// A market plugin's number there, which its file holds.
+    pub market: Option<i64>,
     /// A plugin bought on the market: never exported.
     pub paid: bool,
     pub source: Option<Record>,
@@ -106,6 +108,8 @@ pub struct Contents {
     pub shaders: Vec<Entry>,
     /// The shader pack the game runs.
     pub active_shader: Option<String>,
+    /// The files as they were when last read.
+    seen: Vec<(PathBuf, Stamp)>,
 }
 
 fn file_name(path: &Path) -> String {
@@ -132,8 +136,45 @@ impl Contents {
         contents
     }
 
+    /// The files [`Self::reload`] reads, the launcher's own and unfinished ones left out.
+    fn files(&self) -> Vec<(PathBuf, Stamp)> {
+        let Some(game_dir) = &self.game_dir else {
+            return Vec::new();
+        };
+        let mut paths: Vec<PathBuf> = Kind::ALL
+            .iter()
+            .filter_map(|kind| std::fs::read_dir(game_dir.join(kind.folder())).ok())
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                !file_name(path).starts_with('.') && path.extension().is_none_or(|e| e != "part")
+            })
+            .collect();
+        paths.sort();
+        paths.push(game_dir.join(mods::STATE_FILE));
+        paths.extend(self.options.clone());
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let meta = std::fs::metadata(&path).ok()?;
+                Some((path, (meta.len(), meta.modified().ok())))
+            })
+            .collect()
+    }
+
+    /// Reads the folders again when something in them changed; true when it did.
+    pub fn reload_changed(&mut self) -> bool {
+        let changed = self.files() != self.seen;
+        if changed {
+            self.reload();
+        }
+        changed
+    }
+
     /// Reads the folders again.
     pub fn reload(&mut self) {
+        self.seen = self.files();
         self.active_shader = self.options.as_deref().and_then(shaders::active);
         let Some(game_dir) = self.game_dir.clone() else {
             return;
@@ -245,6 +286,7 @@ impl Contents {
                     entry.name = market.plugin_name;
                     entry.version = market.version;
                     entry.paid = market.is_paid;
+                    entry.market = Some(market.plugin_id);
                 }
                 if let Some(record) = &source {
                     entry.description = record.description.clone();
@@ -429,6 +471,36 @@ mod tests {
             contents.mods[0].info_line(Some("ab")),
             "Hello 1.0.0 (sha256:ab)"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn files_put_in_by_hand_are_noticed() {
+        let dir = crate::store::scratch("contents-by-hand");
+        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
+        assert!(!contents.reload_changed());
+        for kind in Kind::ALL {
+            std::fs::create_dir_all(dir.join(kind.folder())).unwrap();
+        }
+        mod_zip(&dir.join("mods/hello.zip"), "hello");
+        let market = br#"{"plugin_id":15,"plugin_name":"VEssentials","version":"1.2.7"}"#;
+        let plugin = wasm::tests::component("pumpkin.metadata", market, b"");
+        std::fs::write(dir.join("plugins/renamed.wasm"), plugin).unwrap();
+        std::fs::create_dir_all(dir.join("shaderpacks/BSL/shaders")).unwrap();
+        assert!(contents.reload_changed());
+        assert_eq!(contents.mods[0].id.as_deref(), Some("hello"));
+        assert_eq!(
+            (
+                contents.plugins[0].name.as_str(),
+                contents.plugins[0].market
+            ),
+            ("VEssentials", Some(15))
+        );
+        assert_eq!(contents.shaders[0].name, "BSL");
+        std::fs::write(dir.join("mods/new.zip.part"), b"").unwrap();
+        assert!(!contents.reload_changed(), "an unfinished download");
+        std::fs::remove_file(dir.join("mods/hello.zip")).unwrap();
+        assert!(contents.reload_changed() && contents.mods.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
