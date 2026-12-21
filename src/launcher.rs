@@ -179,7 +179,7 @@ impl RunningState {
         ));
     }
 
-    /// Readies a Java instance's assets, missing libraries and a runtime of the Java version
+    /// Readies a Java instance's client, assets, missing libraries and a runtime of the Java version
     /// the client asks for, and authlib-injector for an account of another sign-in
     /// service, or a Melon instance's mods, then the game starts.
     fn start_prepare(&mut self, request: PlayRequest, instance: Instance, home: &Path) {
@@ -189,6 +189,7 @@ impl RunningState {
         let (tx, rx) = mpsc::channel();
         let assets = self.shell.settings.assets_dir(home);
         let home = home.to_path_buf();
+        let account_key = request.account_key.clone();
         let provider = request.account_key.as_deref().and_then(|key| {
             let account = self.shell.accounts.list().iter().find(|a| a.key() == key)?;
             account.provider().cloned()
@@ -200,6 +201,11 @@ impl RunningState {
             if !instance.is_java() {
                 return crate::content::mods::prepare(&instance.path, &log);
             }
+            if let Some(key) = &account_key {
+                java_play::prepare_session(&home, key, &log)?;
+            }
+            java_play::prepare_client(&home, &instance, &log)?;
+            java_play::prepare_objects(&home, &instance, &log)?;
             java_play::prepare_assets(&home, &instance, &assets, &log)?;
             java_play::prepare_libraries(&home, &instance, &log)?;
             java_play::prepare_runtime(&home, &Settings::load(&home), &instance, &log)?;
@@ -239,6 +245,8 @@ impl RunningState {
         match result {
             Ok(()) => {
                 self.progress = None;
+                // A refreshed session is on disk: the list must not save the old one over it.
+                self.shell.reload_accounts();
                 Some(job.request)
             }
             Err(error) => {
@@ -603,6 +611,8 @@ fn spawn_game(
     if let Some(globs) = drivers_out {
         cmd.env(DRIVERS_DISABLE, globs);
     }
+    // The game finds the launcher's folder, not the one it would take from its working folder.
+    cmd.env("MELON_HOME", home);
     let io = |e: std::io::Error| e.to_string();
     let logs = instance.path.join("logs");
     std::fs::create_dir_all(&logs).map_err(io)?;
@@ -1243,7 +1253,9 @@ impl ApplicationHandler for App {
 
 /// Opens the launcher window. `validation` is forwarded to the game.
 pub fn run(validation: bool) -> anyhow::Result<()> {
-    let home = home::dir();
+    // The global folder even when started from a source checkout: the accounts, settings and
+    // instances are the same however the launcher was started.
+    let home = home::data_home();
     if let Err(e) = std::fs::create_dir_all(&home) {
         eprintln!("Melon folder {}: {e}", home.display());
     }

@@ -181,6 +181,10 @@ pub struct Shell {
     local_releases: Vec<String>,
     /// The search for them, on its own thread.
     local_rx: Option<Receiver<Vec<String>>>,
+    /// Mojang's releases, newest first: a Java instance may pick any, the client is fetched
+    /// on Play. Empty while offline.
+    pub mojang_releases: Vec<String>,
+    mojang_rx: Option<Receiver<Vec<String>>>,
 }
 
 /// What a line in the quick bar opens when clicked.
@@ -288,8 +292,11 @@ impl Shell {
             picker: Picker::default(),
             local_releases: Vec::new(),
             local_rx: None,
+            mojang_releases: Vec::new(),
+            mojang_rx: None,
         };
         shell.scan_local();
+        shell.list_mojang_releases();
         shell.reload();
         shell
     }
@@ -310,8 +317,48 @@ impl Shell {
         }
     }
 
+    /// Asks Mojang for its releases, off the window's thread.
+    fn list_mojang_releases(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("mojang-releases".to_owned())
+            .spawn(move || {
+                let releases = java_play::mojang_versions()
+                    .map(|all| {
+                        all.into_iter()
+                            .filter(|v| v.release)
+                            .map(|v| v.id)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let _ = tx.send(releases);
+            });
+        if spawned.is_ok() {
+            self.mojang_rx = Some(rx);
+        }
+    }
+
+    /// The versions a Java instance can be set to: those found here, then Mojang's.
+    pub fn java_versions(&self) -> Vec<String> {
+        let mut all: Vec<String> = self
+            .local_releases
+            .iter()
+            .filter(|v| !self.mojang_releases.contains(v))
+            .cloned()
+            .collect();
+        all.extend(self.mojang_releases.iter().cloned());
+        all
+    }
+
     /// Takes in the search's result once it ended.
     fn poll_local(&mut self) {
+        if let Some(rx) = &self.mojang_rx
+            && let Ok(releases) = rx.try_recv()
+        {
+            self.mojang_rx = None;
+            self.mojang_releases = releases;
+            self.recheck();
+        }
         let Some(rx) = &self.local_rx else {
             return;
         };
@@ -416,7 +463,13 @@ impl Shell {
             minecraft,
             assets_ready,
             assets_complete,
-            java_jar: java.is_some_and(|i| java_play::locate(&self.home, i).is_some()),
+            // A release Mojang lists is fetched on Play.
+            java_jar: java.is_some_and(|i| {
+                java_play::locate(&self.home, i).is_some()
+                    || i.java_version
+                        .as_ref()
+                        .is_some_and(|v| self.mojang_releases.contains(v))
+            }),
             // Mojang's runtime is fetched on Play where none is installed.
             java_runtime: java.is_some_and(|i| {
                 crate::java_runtime::platform().is_some()
@@ -543,6 +596,11 @@ impl Shell {
         }
         instances::record_play(&self.home, instance, secs);
         self.reload();
+    }
+
+    /// Takes the accounts from disk again, after something else wrote them.
+    pub fn reload_accounts(&mut self) {
+        self.accounts = Accounts::load(&self.home);
     }
 
     pub fn save_accounts(&mut self) {

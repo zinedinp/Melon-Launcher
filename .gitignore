@@ -1,17 +1,23 @@
 /target
+
+# The launcher's data when it runs from this folder: accounts, settings, instances.
 /account.json
 /accounts.json
+/client_id.txt
 /launcher.json
 /instances.json
+/launcher_instances.json
 /instances/
+/shared/
+/global/
+/logs/
+
+# Downloads and caches.
 /assets/
 /cache/
-/logs/
 /downloads/
-/client_id.txt
-
-launcher_instances.json
-discover.json
-discover.json.minisig
-versions/
-global/
+/versions/
+/discover.json
+/discover.json.minisig
+# Mojang's files for Java instances: client jars, libraries, assets and Java runtimes.
+/minecraft/

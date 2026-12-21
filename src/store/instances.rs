@@ -591,6 +591,16 @@ pub fn set_version(main: &Path, id: &str, version: Option<String>) -> std::io::R
     edit_extra(main, id, |extra| extra.version = version)
 }
 
+/// The Minecraft version a Java instance plays.
+pub fn set_java_version(main: &Path, id: &str, version: &str) -> std::io::Result<Instance> {
+    if melon_base::home::version_folder(version).is_none() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    edit_meta(main, id, |meta| {
+        meta.java_version = Some(version.to_owned())
+    })
+}
+
 pub fn set_java_path(main: &Path, id: &str, path: Option<String>) -> std::io::Result<Instance> {
     edit_extra(main, id, |extra| extra.java_path = path)
 }

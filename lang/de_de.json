@@ -229,7 +229,7 @@
   "java.memory": "%s MB",
   "java.memory_default": "Launcher-Standard (%s MB)",
   "java.minecraft": "Minecraft %s",
-  "java.no_jar": "Kein Client-Jar mit Versionsdatei gefunden. Installiere diese Version mit dem offiziellen Launcher.",
+  "java.no_jar": "Minecraft %s ist nicht auf diesem Rechner, und Mojang ist nicht erreichbar, um es zu laden.",
   "java.no_runtime": "Keine Java-Laufzeit gefunden. Wähle eine oben oder in den Einstellungen.",
   "java.ready": "Startbereit.",
   "java.rescan": "Neu suchen",

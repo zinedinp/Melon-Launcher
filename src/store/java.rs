@@ -41,7 +41,8 @@ fn subdirs(dir: PathBuf) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Java homes in the places installers and other launchers put them.
+/// Java homes in the places installers and other launchers put them: the system's, Prism's,
+/// XMCL's, the Modrinth App's and the official launcher's.
 fn candidate_homes() -> Vec<PathBuf> {
     let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let mut homes = Vec::new();
@@ -65,6 +66,13 @@ fn candidate_homes() -> Vec<PathBuf> {
         }
         if let Some(appdata) = env("APPDATA") {
             roots.push(appdata.join("PrismLauncher").join("java"));
+            roots.push(appdata.join(".minecraftx").join("jre"));
+            roots.push(
+                appdata
+                    .join("ModrinthApp")
+                    .join("meta")
+                    .join("java_versions"),
+            );
             roots.extend(mojang_runtimes(appdata.join(".minecraft").join("runtime")));
         }
         if let Some(local) = env("LOCALAPPDATA") {
@@ -85,6 +93,9 @@ fn candidate_homes() -> Vec<PathBuf> {
         roots.push("/usr/lib/jvm".into());
         if let Some(home) = env("HOME") {
             roots.push(home.join(".local/share/PrismLauncher/java"));
+            // XMCL and the Modrinth App keep Mojang's runtimes, one folder each.
+            roots.push(home.join(".minecraftx/jre"));
+            roots.push(home.join(".local/share/ModrinthApp/meta/java_versions"));
             roots.extend(mojang_runtimes(home.join(".minecraft/runtime")));
         }
     }
@@ -331,5 +342,14 @@ mod tests {
         assert_eq!(args.iter().filter(|a| a.starts_with("-Xmx")).count(), 1);
         assert!(args.contains(&"-Xmx6G".to_owned()));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What this machine has, for a look by hand.
+    #[test]
+    #[ignore = "lists the runtimes installed here"]
+    fn list_the_runtimes_here() {
+        for runtime in detect() {
+            eprintln!("{:?}  {}", runtime.major(), runtime.path.display());
+        }
     }
 }

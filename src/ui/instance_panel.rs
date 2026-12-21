@@ -470,7 +470,7 @@ impl Shell {
         instance: &Instance,
         locked: bool,
     ) -> f32 {
-        let block = Rect::new(x, y, w, 122.0);
+        let block = Rect::new(x, y, w, 128.0);
         cx.frame(block, theme::JAVA_SOFT, theme::alpha(theme::JAVA, 0.45));
         cx.fill(Rect::new(block.x, block.y, 2.0, block.h), theme::JAVA);
         let (ix, iw) = (x + 8.0, w - 14.0);
@@ -481,14 +481,25 @@ impl Shell {
             .java_version
             .as_deref()
             .unwrap_or(melon_base::home::VERSION);
-        cx.label(
+        let versions = self.java_versions();
+        let current = versions.iter().position(|v| v == version);
+        let labels: Vec<String> = versions
+            .iter()
+            .map(|v| cx.tf("java.minecraft", &[v]))
+            .collect();
+        let picked = cx.dropdown(
+            "java-version",
+            Rect::new(ix, iy, iw, ROW - 2.0),
             &cx.tf("java.minecraft", &[version]),
-            ix,
-            iy,
-            iw,
-            theme::TEXT,
+            !locked && !versions.is_empty(),
+            move || (labels, current),
         );
-        iy += 12.0;
+        if let Some(index) = picked.filter(|i| Some(*i) != current) {
+            let set = instances::set_java_version(&self.home, &instance.id, &versions[index]);
+            self.report(set);
+            self.reload();
+        }
+        iy += ROW;
 
         let runtimes = self.javas().to_vec();
         let current = match instance.java_path.as_deref() {
@@ -584,7 +595,12 @@ impl Shell {
             (true, false) => ("java.no_runtime", theme::WARN),
             (true, true) => ("java.ready", theme::DIM),
         };
-        cx.paragraph(cx.t(key), ix, iy, iw, color);
+        let text = if key == "java.no_jar" {
+            cx.tf(key, &[version])
+        } else {
+            cx.t(key).to_owned()
+        };
+        cx.paragraph(&text, ix, iy, iw, color);
         block.bottom()
     }
 

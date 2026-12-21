@@ -4,7 +4,7 @@ use crate::java_runtime;
 use crate::store::instances::Instance;
 use crate::store::java;
 use crate::store::settings::Settings;
-use melon_base::auth::accounts::Account;
+use melon_base::auth::accounts::{Account, Accounts};
 use melon_base::auth::alt_sessions::Provider;
 use melon_base::home;
 use melon_base::prepare;
@@ -59,6 +59,194 @@ impl Player {
                 provider: None,
             },
         }
+    }
+}
+
+/// Mojang's list of every version, with each version file's URL and SHA-1.
+const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+/// Where asset objects are served: `<CDN>/<first two hex digits>/<sha1>`.
+const ASSET_CDN: &str = "https://resources.download.minecraft.net";
+
+/// A version in Mojang's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub id: String,
+    pub release: bool,
+    url: String,
+    sha1: String,
+}
+
+fn listed(manifest: &Value) -> Vec<Listed> {
+    manifest["versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            Some(Listed {
+                id: v["id"]
+                    .as_str()
+                    .filter(|id| home::version_folder(id).is_some())?
+                    .to_owned(),
+                release: v["type"] == "release",
+                url: v["url"].as_str()?.to_owned(),
+                sha1: v["sha1"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Mojang's versions, newest first.
+pub fn mojang_versions() -> Result<Vec<Listed>, String> {
+    let manifest: Value = crate::web::get_json(MANIFEST, &[])?;
+    Ok(listed(&manifest))
+}
+
+/// Fetches the client the instance names from Mojang into the launcher's cache, its version
+/// file and jar each checked against their SHA-1, when no folder here has it.
+pub fn prepare_client(
+    home: &Path,
+    instance: &Instance,
+    log: &dyn Fn(String),
+) -> Result<(), String> {
+    if locate(home, instance).is_some() {
+        return Ok(());
+    }
+    let version = instance.java_version.as_deref().unwrap_or(home::VERSION);
+    let id = home::version_folder(version).ok_or_else(|| format!("{version} is no version"))?;
+    log(format!("Looking up Minecraft {id}…"));
+    let listed = mojang_versions()?
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| format!("Mojang has no Minecraft {id}"))?;
+    let dir = home::minecraft_cache(home).join("versions").join(id);
+    let json = dir.join(format!("{id}.json"));
+    crate::java_runtime::download_all(&[(json.clone(), listed.url, Some(listed.sha1))], &|_| {})?;
+    let file = read_json(&json)?;
+    let client = &file["downloads"]["client"];
+    let (Some(url), Some(sha1)) = (client["url"].as_str(), client["sha1"].as_str()) else {
+        return Err(format!("the version file of {id} names no client"));
+    };
+    log(format!("Downloading Minecraft {id}…"));
+    let jar = (
+        dir.join(format!("{id}.jar")),
+        url.to_owned(),
+        Some(sha1.to_owned()),
+    );
+    crate::java_runtime::download_all(&[jar], &|_| {})
+}
+
+/// Fetches the asset index and the objects it lists that are missing, for a client in the
+/// launcher's own cache: the game reads its sounds and languages from there. Another
+/// launcher's folder is left as it is.
+pub fn prepare_objects(
+    home: &Path,
+    instance: &Instance,
+    log: &dyn Fn(String),
+) -> Result<(), String> {
+    let Some(ready) = locate(home, instance) else {
+        return Ok(());
+    };
+    let cache = home::minecraft_cache(home);
+    if ready.minecraft != cache || instance.mojang_java {
+        return Ok(());
+    }
+    let version = resolve(read_json(&ready.json)?, &ready.minecraft)?;
+    let index = &version["assetIndex"];
+    let (Some(id), Some(url), Some(sha1)) = (
+        index["id"].as_str().and_then(home::version_folder),
+        index["url"].as_str(),
+        index["sha1"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    let assets = cache.join("assets");
+    let file = assets.join("indexes").join(format!("{id}.json"));
+    let have = melon_base::util::crypto::hash::sha1_file(&file);
+    if have.is_none_or(|have| !have.eq_ignore_ascii_case(sha1)) {
+        let fetch = (file.clone(), url.to_owned(), Some(sha1.to_owned()));
+        crate::java_runtime::download_all(&[fetch], &|_| {})?;
+    }
+    let missing = missing_objects(&read_json(&file)?, &assets.join("objects"));
+    if missing.is_empty() {
+        return Ok(());
+    }
+    log(format!(
+        "Downloading {} sounds and languages…",
+        missing.len()
+    ));
+    crate::java_runtime::download_all(&missing, log)
+}
+
+/// The objects of an asset index that `objects` lacks, with where each is fetched from.
+fn missing_objects(index: &Value, objects: &Path) -> Vec<crate::java_runtime::Fetch> {
+    let mut out: Vec<crate::java_runtime::Fetch> = Vec::new();
+    for object in index["objects"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(_, o)| o)
+    {
+        let Some(hash) = object["hash"]
+            .as_str()
+            .filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            continue;
+        };
+        let path = objects.join(&hash[..2]).join(hash);
+        if path.is_file() || out.iter().any(|(p, _, _)| *p == path) {
+            continue;
+        }
+        out.push((
+            path,
+            format!("{ASSET_CDN}/{}/{hash}", &hash[..2]),
+            Some(hash.to_owned()),
+        ));
+    }
+    out
+}
+
+/// The session the game starts with: the selected account's is refreshed when it runs out
+/// within the hour (the token goes to the game on its command line, which can't refresh it),
+/// then checked. An account of another service is refreshed the same way.
+pub fn prepare_session(home: &Path, key: &str, log: &dyn Fn(String)) -> Result<(), String> {
+    let selected = Accounts::load(home).selected().map(Account::key);
+    if selected.as_deref() == Some(key) {
+        let _ = melon_base::auth::load_or_refresh(home);
+    }
+    let accounts = Accounts::load(home);
+    let account = accounts.list().iter().find(|a| a.key() == key);
+    check_session(account, unix_now())?;
+    if let Some(account) = account {
+        log(format!("Playing as {}", account.username()));
+    }
+    Ok(())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Why `account` can't play online now, if it can't: no token (the keyring was not read) or
+/// a Microsoft token that ran out and was not refreshed.
+fn check_session(account: Option<&Account>, now: u64) -> Result<(), String> {
+    match account {
+        Some(Account::Microsoft(stored)) if stored.access_token.is_empty() => Err(format!(
+            "The session of {} can't be read (is the keyring locked?): sign in again",
+            stored.username
+        )),
+        Some(Account::Microsoft(stored)) if stored.expires_at.is_some_and(|at| at <= now) => {
+            Err(format!(
+                "The session of {} ran out and could not be refreshed: sign in again",
+                stored.username
+            ))
+        }
+        Some(Account::Alternative(stored)) if stored.access_token.is_empty() => Err(format!(
+            "The {} session of {} can't be read: sign in again",
+            stored.provider.name, stored.username
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -1008,6 +1196,65 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_ran_out_or_was_not_read_is_refused() {
+        let microsoft = |token: &str, expires_at| {
+            Account::Microsoft(melon_base::auth::StoredAccount {
+                username: "Alex".into(),
+                uuid: "u".into(),
+                access_token: token.into(),
+                refresh_token: None,
+                in_keyring: true,
+                expires_at,
+            })
+        };
+        assert!(check_session(Some(&microsoft("t", Some(200))), 100).is_ok());
+        assert!(check_session(Some(&microsoft("t", None)), 100).is_ok());
+        assert!(check_session(Some(&microsoft("t", Some(50))), 100).is_err());
+        assert!(check_session(Some(&microsoft("", Some(200))), 100).is_err());
+        let offline = Account::Offline {
+            username: "Steve".into(),
+        };
+        assert!(check_session(Some(&offline), 100).is_ok());
+        assert!(check_session(None, 100).is_ok());
+    }
+
+    #[test]
+    fn mojangs_list_names_releases_and_their_files() {
+        let manifest = serde_json::json!({"versions": [
+            {"id": "26.4.1", "type": "release", "url": "https://x/26.4.1.json", "sha1": "a"},
+            {"id": "26w51a", "type": "snapshot", "url": "https://x/s.json", "sha1": "b"},
+            {"id": "../x", "type": "release", "url": "https://x/y.json", "sha1": "c"}
+        ]});
+        let listed = listed(&manifest);
+        assert_eq!(listed.len(), 2);
+        assert_eq!((listed[0].id.as_str(), listed[0].release), ("26.4.1", true));
+        assert!(!listed[1].release);
+    }
+
+    #[test]
+    fn only_missing_objects_are_fetched() {
+        let root = crate::store::scratch("java-objects");
+        let objects = root.join("objects");
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let index = serde_json::json!({"objects": {
+            "minecraft/sounds/a.ogg": {"hash": a, "size": 1},
+            "minecraft/sounds/same.ogg": {"hash": a, "size": 1},
+            "minecraft/lang/de_de.json": {"hash": b, "size": 1},
+            "bad": {"hash": "../../x", "size": 1}
+        }});
+        std::fs::create_dir_all(objects.join("bb")).unwrap();
+        std::fs::write(objects.join("bb").join(&b), "").unwrap();
+        let missing = missing_objects(&index, &objects);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].0, objects.join("aa").join(&a));
+        assert_eq!(
+            missing[0].1,
+            format!("https://resources.download.minecraft.net/aa/{a}")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_disallow_rule_after_an_allow_wins() {
         let rules = serde_json::json!([
             {"action": "allow"},
@@ -1073,5 +1320,12 @@ mod tests {
         fetch_libraries(&home, &ready, &|_| again.set(again.get() + 1)).unwrap();
         assert_eq!(again.get(), 0);
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    #[ignore = "asks Mojang for its version list"]
+    fn mojang_lists_the_current_release() {
+        let all = mojang_versions().unwrap();
+        assert!(all.iter().any(|v| v.id == "26.4.1" && v.release));
     }
 }
