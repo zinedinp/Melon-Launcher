@@ -417,7 +417,11 @@ impl Shell {
             assets_ready,
             assets_complete,
             java_jar: java.is_some_and(|i| java_play::locate(&self.home, i).is_some()),
-            java_runtime: java.is_some_and(|i| java::resolve(&self.settings, i).is_some()),
+            // Mojang's runtime is fetched on Play where none is installed.
+            java_runtime: java.is_some_and(|i| {
+                crate::java_runtime::platform().is_some()
+                    || java::resolve(&self.settings, i).is_some()
+            }),
             last_server: selected
                 .as_ref()
                 .and_then(|i| instances::last_server(&i.path)),

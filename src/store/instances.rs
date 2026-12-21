@@ -57,6 +57,29 @@ const LEGACY_GAME_FILES: &[&str] = &[
     "command_history.txt",
 ];
 
+/// A Java instance in `path` with nothing set, for tests.
+#[cfg(test)]
+pub fn tests_instance(path: &Path) -> Instance {
+    Instance {
+        id: "t".into(),
+        name: "T".into(),
+        path: path.to_path_buf(),
+        engine: Engine::Java,
+        java_version: None,
+        mojang_java: false,
+        group: None,
+        played_secs: 0,
+        last_played: None,
+        use_global_options: false,
+        version: None,
+        java_path: None,
+        memory_mb: None,
+        shared: Default::default(),
+        shared_folder: crate::store::shared::GLOBAL.into(),
+        crashed: None,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Instance {
     /// Folder name.

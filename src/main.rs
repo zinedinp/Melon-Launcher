@@ -8,6 +8,7 @@ mod cdn;
 mod content;
 mod download;
 mod java_play;
+mod java_runtime;
 mod lang;
 mod launcher;
 mod play;

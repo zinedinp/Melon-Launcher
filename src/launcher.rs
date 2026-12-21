@@ -179,7 +179,8 @@ impl RunningState {
         ));
     }
 
-    /// Readies a Java instance's assets, and authlib-injector for an account of another sign-in
+    /// Readies a Java instance's assets, missing libraries and a runtime of the Java version
+    /// the client asks for, and authlib-injector for an account of another sign-in
     /// service, or a Melon instance's mods, then the game starts.
     fn start_prepare(&mut self, request: PlayRequest, instance: Instance, home: &Path) {
         if self.prepare_job.is_some() || self.install_job.is_some() {
@@ -200,6 +201,8 @@ impl RunningState {
                 return crate::content::mods::prepare(&instance.path, &log);
             }
             java_play::prepare_assets(&home, &instance, &assets, &log)?;
+            java_play::prepare_libraries(&home, &instance, &log)?;
+            java_play::prepare_runtime(&home, &Settings::load(&home), &instance, &log)?;
             if let Some(provider) = provider {
                 crate::authlib::ensure(&home, &log)?;
                 if let Err(e) = crate::authlib::save_metadata(&home, &provider) {

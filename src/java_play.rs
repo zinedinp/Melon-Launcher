@@ -1,5 +1,6 @@
 //! Start a Java Edition instance from a client jar and its version JSON.
 
+use crate::java_runtime;
 use crate::store::instances::Instance;
 use crate::store::java;
 use crate::store::settings::Settings;
@@ -183,19 +184,31 @@ pub fn command(
 ) -> Result<Command, String> {
     let ready =
         locate(home, instance).ok_or("No Java client jar / version JSON on this machine.")?;
-    let java = java::resolve(settings, instance)
-        .ok_or("No Java runtime: set one in the settings, or install Java.")?;
     let version = read_json(&ready.json)?;
     let version = resolve(version, &ready.minecraft)?;
+    let java = runtime(home, settings, instance, &version)
+        .ok_or("No Java runtime: set one in the settings, or install Java.")?;
     let os = os_name();
+    let dirs = library_dirs(home, &ready);
     let natives = instance.path.join("natives");
-    unpack_natives(&version, &ready.minecraft, os, &natives)?;
+    unpack_natives(&version, &dirs, os, &natives)?;
     let id = version["id"].as_str().unwrap_or(home::VERSION);
     let main = version["mainClass"]
         .as_str()
         .ok_or("The version file has no mainClass")?;
     let separator = if cfg!(windows) { ";" } else { ":" };
-    let classpath = classpath(&version, &ready.minecraft, os)?;
+    let classpath = classpath(&version, &ready, &dirs, os)?;
+    let missing: Vec<String> = classpath
+        .iter()
+        .filter(|p| !p.is_file())
+        .map(|p| p.display().to_string())
+        .collect();
+    if let Some(first) = missing.first() {
+        return Err(format!(
+            "{} of the client's libraries are missing, {first} among them",
+            missing.len()
+        ));
+    }
     let assets = if instance.mojang_java {
         ready.minecraft.join("assets")
     } else {
@@ -230,10 +243,7 @@ pub fn command(
                 .into(),
         ),
         ("natives_directory", path(&natives)),
-        (
-            "library_directory",
-            path(&ready.minecraft.join("libraries")),
-        ),
+        ("library_directory", path(&dirs[0])),
         ("classpath_separator", separator.into()),
         (
             "classpath",
@@ -452,7 +462,136 @@ fn resolve_from(version: Value, minecraft: &Path, seen: &mut Vec<String>) -> Res
     Ok(merged)
 }
 
-fn classpath(version: &Value, minecraft: &Path, os: &str) -> Result<Vec<PathBuf>, String> {
+/// Where a library comes from: its path under a `libraries` folder, its URL, its SHA-1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Artifact {
+    rel: String,
+    url: Option<String>,
+    sha1: Option<String>,
+}
+
+/// `group:artifact:version[:classifier][@extension]` as a Maven repository's path.
+fn maven_path(name: &str, classifier: Option<&str>) -> Option<String> {
+    let (coords, extension) = name.split_once('@').unwrap_or((name, "jar"));
+    let mut parts = coords.split(':');
+    let (group, artifact, version) = (parts.next()?, parts.next()?, parts.next()?);
+    let classifier = classifier.or(parts.next());
+    if [group, artifact, version].iter().any(|p| p.is_empty()) {
+        return None;
+    }
+    let file = match classifier {
+        Some(c) => format!("{artifact}-{version}-{c}.{extension}"),
+        None => format!("{artifact}-{version}.{extension}"),
+    };
+    Some(format!(
+        "{}/{artifact}/{version}/{file}",
+        group.replace('.', "/")
+    ))
+}
+
+/// A Maven library's download: the library's repository (Mojang's by default) plus its path.
+fn maven(library: &Value, classifier: Option<&str>) -> Option<Artifact> {
+    let rel = maven_path(library["name"].as_str()?, classifier)?;
+    let base = library["url"]
+        .as_str()
+        .unwrap_or("https://libraries.minecraft.net/");
+    let url = (!base.is_empty()).then(|| format!("{}/{rel}", base.trim_end_matches('/')));
+    Some(Artifact {
+        rel,
+        url,
+        sha1: library["sha1"].as_str().map(str::to_owned),
+    })
+}
+
+fn download(entry: &Value) -> Option<Artifact> {
+    Some(Artifact {
+        rel: entry["path"].as_str()?.to_owned(),
+        url: entry["url"]
+            .as_str()
+            .filter(|u| !u.is_empty())
+            .map(str::to_owned),
+        sha1: entry["sha1"].as_str().map(str::to_owned),
+    })
+}
+
+/// A library's jar on the classpath: as the version file names it, else by its Maven name.
+/// Libraries of old versions that are only natives have none.
+fn artifact(library: &Value) -> Option<Artifact> {
+    let downloads = &library["downloads"];
+    if downloads.is_object() {
+        return download(&downloads["artifact"]);
+    }
+    if library["natives"].is_object() {
+        return None;
+    }
+    maven(library, None)
+}
+
+/// An old version's natives jar for `os`.
+fn natives_of(library: &Value, os: &str) -> Option<Artifact> {
+    let key = library["natives"][os].as_str()?.replace(
+        "${arch}",
+        if cfg!(target_pointer_width = "64") {
+            "64"
+        } else {
+            "32"
+        },
+    );
+    match &library["downloads"]["classifiers"][&key] {
+        Value::Null => maven(library, Some(&key)),
+        entry => download(entry),
+    }
+}
+
+/// Every library file this version needs on this machine: classpath jars and natives jars.
+fn needed(version: &Value, os: &str) -> Vec<Artifact> {
+    let mut out: Vec<Artifact> = Vec::new();
+    for library in version["libraries"].as_array().into_iter().flatten() {
+        if !allowed(&library["rules"], os, Features::default()) {
+            continue;
+        }
+        for found in [artifact(library), natives_of(library, os)]
+            .into_iter()
+            .flatten()
+        {
+            if !out.iter().any(|a| a.rel == found.rel) {
+                out.push(found);
+            }
+        }
+    }
+    out
+}
+
+/// The `libraries` folders a client's files are looked up in: the client's own, then the
+/// launcher's cache, where missing ones are fetched to.
+fn library_dirs(home: &Path, ready: &Ready) -> Vec<PathBuf> {
+    let own = ready.minecraft.join("libraries");
+    let cache = home::minecraft_cache(home).join("libraries");
+    if own == cache {
+        vec![own]
+    } else {
+        vec![own, cache]
+    }
+}
+
+/// `rel` in the first of `dirs` that has it, else where it would be fetched to.
+fn library_file(dirs: &[PathBuf], rel: &str) -> Result<PathBuf, String> {
+    let rel = safe_rel(rel)?;
+    let paths: Vec<PathBuf> = dirs.iter().map(|d| d.join(rel)).collect();
+    Ok(paths
+        .iter()
+        .find(|p| p.is_file())
+        .or(paths.last())
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from(rel)))
+}
+
+fn classpath(
+    version: &Value,
+    ready: &Ready,
+    dirs: &[PathBuf],
+    os: &str,
+) -> Result<Vec<PathBuf>, String> {
     let id = version["id"].as_str().ok_or("The version file has no id")?;
     let jar = version["jar"].as_str().unwrap_or(id);
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -460,48 +599,44 @@ fn classpath(version: &Value, minecraft: &Path, os: &str) -> Result<Vec<PathBuf>
         if !allowed(&library["rules"], os, Features::default()) {
             continue;
         }
-        if let Some(rel) = library["downloads"]["artifact"]["path"].as_str() {
-            let path = minecraft.join("libraries").join(safe_rel(rel)?);
+        if let Some(found) = artifact(library) {
+            let path = library_file(dirs, &found.rel)?;
             if !paths.contains(&path) {
                 paths.push(path);
             }
         }
     }
-    paths.push(
-        minecraft
-            .join("versions")
-            .join(safe_rel(jar)?)
-            .join(format!("{jar}.jar")),
-    );
+    // The client jar the version names, else the one that was found for it (an instance's own
+    // `client.jar`, say).
+    let named = ready
+        .minecraft
+        .join("versions")
+        .join(safe_rel(jar)?)
+        .join(format!("{jar}.jar"));
+    paths.push(if named.is_file() {
+        named
+    } else {
+        ready.jar.clone()
+    });
     Ok(paths)
 }
 
-fn unpack_natives(version: &Value, minecraft: &Path, os: &str, to: &Path) -> Result<(), String> {
-    let mut any = false;
+/// Unpacks an old version's natives into `to`, emptied first: natives of a version played
+/// before must not be loaded instead.
+fn unpack_natives(version: &Value, dirs: &[PathBuf], os: &str, to: &Path) -> Result<(), String> {
+    let _ = fs::remove_dir_all(to);
+    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     for library in version["libraries"].as_array().into_iter().flatten() {
         if !allowed(&library["rules"], os, Features::default()) {
             continue;
         }
-        let Some(natives) = library["natives"][os].as_str() else {
+        let Some(found) = natives_of(library, os) else {
             continue;
         };
-        let key = natives.replace(
-            "${arch}",
-            if cfg!(target_pointer_width = "64") {
-                "64"
-            } else {
-                "32"
-            },
-        );
-        let Some(rel) = library["downloads"]["classifiers"][&key]["path"].as_str() else {
-            continue;
-        };
-        let jar = minecraft.join("libraries").join(safe_rel(rel)?);
+        let jar = library_file(dirs, &found.rel)?;
         if !jar.is_file() {
             continue;
         }
-        any = true;
-        fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
         let file = fs::File::open(&jar).map_err(|e| format!("{}: {e}", jar.display()))?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", jar.display()))?;
         for i in 0..zip.len() {
@@ -518,10 +653,102 @@ fn unpack_natives(version: &Value, minecraft: &Path, os: &str, to: &Path) -> Res
             std::io::copy(&mut entry, &mut dest).map_err(|e| e.to_string())?;
         }
     }
-    if !any {
-        let _ = fs::create_dir_all(to);
-    }
     Ok(())
+}
+
+/// Fetches the libraries the instance's client needs and no folder here has, into the
+/// launcher's cache, each checked against its SHA-1 when the version file names one.
+pub fn prepare_libraries(
+    home: &Path,
+    instance: &Instance,
+    log: &dyn Fn(String),
+) -> Result<(), String> {
+    match locate(home, instance) {
+        Some(ready) => fetch_libraries(home, &ready, log),
+        None => Ok(()),
+    }
+}
+
+/// [`prepare_libraries`] for the client `ready`.
+fn fetch_libraries(home: &Path, ready: &Ready, log: &dyn Fn(String)) -> Result<(), String> {
+    let version = resolve(read_json(&ready.json)?, &ready.minecraft)?;
+    let dirs = library_dirs(home, ready);
+    let mut fetch = Vec::new();
+    let mut unreachable = Vec::new();
+    for found in needed(&version, os_name()) {
+        let path = library_file(&dirs, &found.rel)?;
+        if path.is_file() {
+            continue;
+        }
+        match found.url {
+            Some(url) => fetch.push((path, url, found.sha1)),
+            None => unreachable.push(found.rel),
+        }
+    }
+    if let Some(first) = unreachable.first() {
+        log(format!(
+            "{} libraries have no download, {first} among them",
+            unreachable.len()
+        ));
+    }
+    if fetch.is_empty() {
+        return Ok(());
+    }
+    log(format!("Downloading {} missing libraries…", fetch.len()));
+    crate::java_runtime::download_all(&fetch, log)
+}
+
+/// The runtime this client starts with, fetched from Mojang when none here is the major
+/// version it asks for.
+pub fn prepare_runtime(
+    home: &Path,
+    settings: &Settings,
+    instance: &Instance,
+    log: &dyn Fn(String),
+) -> Result<(), String> {
+    let Some(ready) = locate(home, instance) else {
+        return Ok(());
+    };
+    let version = resolve(read_json(&ready.json)?, &ready.minecraft)?;
+    let wanted = java_runtime::Wanted::of(&version);
+    let fetched = java_runtime::installed(home, &wanted.component);
+    match java::choose(settings, instance, wanted.major, fetched, &java::detect()) {
+        java::Choice::Set(path) => {
+            if let Some(major) = java::major_at(&path).filter(|m| *m != wanted.major) {
+                log(format!(
+                    "The Java set for this instance is {major}, the client asks for {}",
+                    wanted.major
+                ));
+            }
+            Ok(())
+        }
+        java::Choice::Found(_) => Ok(()),
+        java::Choice::Missing => match java_runtime::ensure(home, &wanted, log) {
+            Ok(_) => Ok(()),
+            // An older or newer runtime may still start it.
+            Err(e) if java::fallback(settings, wanted.major, &java::detect()).is_some() => {
+                log(format!("{e}; starting with another Java"));
+                Ok(())
+            }
+            Err(e) => Err(e),
+        },
+    }
+}
+
+/// The `java` for a client of `version`: as [`java::choose`] picks it, else a fallback.
+fn runtime(
+    home: &Path,
+    settings: &Settings,
+    instance: &Instance,
+    version: &Value,
+) -> Option<PathBuf> {
+    let wanted = java_runtime::Wanted::of(version);
+    let fetched = java_runtime::installed(home, &wanted.component);
+    let runtimes = java::detect();
+    match java::choose(settings, instance, wanted.major, fetched, &runtimes) {
+        java::Choice::Set(path) | java::Choice::Found(path) => Some(path),
+        java::Choice::Missing => java::fallback(settings, wanted.major, &runtimes),
+    }
 }
 
 fn list(args: &Value, os: &str, features: Features) -> Vec<String> {
@@ -668,6 +895,119 @@ mod tests {
     }
 
     #[test]
+    fn maven_names_are_repository_paths() {
+        assert_eq!(
+            maven_path("net.fabricmc:fabric-loader:0.17.2", None).as_deref(),
+            Some("net/fabricmc/fabric-loader/0.17.2/fabric-loader-0.17.2.jar")
+        );
+        assert_eq!(
+            maven_path("org.lwjgl:lwjgl:3.3.3:natives-linux", None).as_deref(),
+            Some("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar")
+        );
+        assert_eq!(
+            maven_path("a.b:c:1@zip", Some("x")).as_deref(),
+            Some("a/b/c/1/c-1-x.zip")
+        );
+        assert_eq!(maven_path("a.b:c", None), None);
+    }
+
+    #[test]
+    fn a_loader_library_without_downloads_is_on_the_classpath() {
+        let fabric = serde_json::json!({
+            "name": "net.fabricmc:intermediary:26.2",
+            "url": "https://maven.fabricmc.net/",
+            "sha1": "abc"
+        });
+        assert_eq!(
+            artifact(&fabric),
+            Some(Artifact {
+                rel: "net/fabricmc/intermediary/26.2/intermediary-26.2.jar".into(),
+                url: Some(
+                    "https://maven.fabricmc.net/net/fabricmc/intermediary/26.2/intermediary-26.2.jar"
+                        .into()
+                ),
+                sha1: Some("abc".into()),
+            })
+        );
+        let mojang = serde_json::json!({
+            "name": "com.mojang:brigadier:1.3.10",
+            "downloads": {"artifact": {
+                "path": "com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar",
+                "url": "https://libraries.minecraft.net/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar",
+                "sha1": "d15b53a14cf20fdcaa98f731af5dda654452c010"
+            }}
+        });
+        let found = artifact(&mojang).unwrap();
+        assert_eq!(
+            found.rel,
+            "com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar"
+        );
+        assert!(found.sha1.is_some());
+        // Natives-only libraries of old versions: no jar on the classpath, a natives jar.
+        let natives = serde_json::json!({
+            "name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.4",
+            "natives": {"linux": "natives-linux", "windows": "natives-windows-${arch}"},
+            "downloads": {"classifiers": {"natives-linux": {
+                "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-natives-linux.jar",
+                "url": "https://libraries.minecraft.net/x.jar", "sha1": "s"
+            }}}
+        });
+        assert_eq!(artifact(&natives), None);
+        assert_eq!(
+            natives_of(&natives, "linux").map(|a| a.rel),
+            Some(
+                "org/lwjgl/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-natives-linux.jar"
+                    .into()
+            )
+        );
+        assert_eq!(natives_of(&natives, "osx"), None);
+        let version = serde_json::json!({"libraries": [fabric, mojang, natives]});
+        assert_eq!(needed(&version, "linux").len(), 3);
+        assert_eq!(needed(&version, "osx").len(), 2);
+    }
+
+    #[test]
+    fn libraries_are_found_in_either_folder_and_the_found_jar_stands_in() {
+        let root = crate::store::scratch("java-libraries");
+        let (own, cache) = (root.join("own/libraries"), root.join("cache/libraries"));
+        let dirs = [own.clone(), cache.clone()];
+        let rel = "a/b/1/b-1.jar";
+        assert_eq!(library_file(&dirs, rel).unwrap(), cache.join(rel));
+        std::fs::create_dir_all(own.join("a/b/1")).unwrap();
+        std::fs::write(own.join(rel), "").unwrap();
+        assert_eq!(library_file(&dirs, rel).unwrap(), own.join(rel));
+        assert!(library_file(&dirs, "../x.jar").is_err());
+
+        let ready = Ready {
+            jar: root.join("instance/client.jar"),
+            json: root.join("instance/26.2.json"),
+            minecraft: root.join("own"),
+        };
+        let version = serde_json::json!({"id": "26.2", "libraries": [{"name": "a:b:1"}]});
+        let path = classpath(&version, &ready, &dirs, "linux").unwrap();
+        assert_eq!(path, [own.join(rel), ready.jar.clone()]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn natives_of_a_version_played_before_are_cleared() {
+        let root = crate::store::scratch("java-natives");
+        let natives = root.join("natives");
+        std::fs::create_dir_all(&natives).unwrap();
+        std::fs::write(natives.join("liblwjgl-old.so"), "").unwrap();
+        unpack_natives(
+            &serde_json::json!({"libraries": []}),
+            &[root.join("libraries")],
+            "linux",
+            &natives,
+        )
+        .unwrap();
+        assert!(natives.is_dir());
+        assert!(!natives.join("liblwjgl-old.so").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_disallow_rule_after_an_allow_wins() {
         let rules = serde_json::json!([
             {"action": "allow"},
@@ -676,5 +1016,62 @@ mod tests {
         assert!(allowed(&rules, "windows", Features::default()));
         assert!(!allowed(&rules, "osx", Features::default()));
         assert!(allowed(&Value::Null, "linux", Features::default()));
+    }
+
+    /// A 26.4.1 client from nothing but its version file: the jar, the libraries and Java 25
+    /// are fetched, and its main class loads. Needs the network and the cached version file.
+    #[test]
+    #[ignore = "downloads a client, its libraries and a runtime from Mojang"]
+    fn a_client_from_its_version_file_starts() {
+        let json =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("minecraft/versions/26.4.1/26.4.1.json");
+        let home = crate::store::scratch("java-e2e");
+        let minecraft = home::minecraft_cache(&home);
+        let versions = minecraft.join("versions/26.4.1");
+        std::fs::create_dir_all(&versions).unwrap();
+        std::fs::copy(&json, versions.join("26.4.1.json")).unwrap();
+        let file = read_json(&json).unwrap();
+        let client = &file["downloads"]["client"];
+        crate::download::download_checked::<sha1::Sha1>(
+            client["url"].as_str().unwrap(),
+            "melon-test",
+            &versions.join("26.4.1.jar"),
+            client["sha1"].as_str(),
+            &|_| {},
+        )
+        .unwrap();
+        // This client and no other launcher's copy of it.
+        let ready = Ready {
+            jar: versions.join("26.4.1.jar"),
+            json: versions.join("26.4.1.json"),
+            minecraft: minecraft.clone(),
+        };
+        let log = |line: String| eprintln!("{line}");
+        fetch_libraries(&home, &ready, &log).unwrap();
+        let version = resolve(file, &minecraft).unwrap();
+        let dirs = library_dirs(&home, &ready);
+        let cp = classpath(&version, &ready, &dirs, os_name()).unwrap();
+        assert!(cp.len() > 50);
+        assert!(cp.iter().all(|p| p.starts_with(&minecraft) && p.is_file()));
+
+        let mut instance = crate::store::instances::tests_instance(&home.join("instance"));
+        instance.java_version = Some("26.4.1".into());
+        let settings = Settings::default();
+        prepare_runtime(&home, &settings, &instance, &log).unwrap();
+        let java = runtime(&home, &settings, &instance, &version).unwrap();
+        assert_eq!(java::major_at(&java), Some(25), "{}", java.display());
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        let cp: Vec<String> = cp.iter().map(|p| p.display().to_string()).collect();
+        let out = std::process::Command::new(&java)
+            .args(["-cp", &cp.join(separator), "net.minecraft.client.main.Main"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains("Missing required option"), "{text}");
+        // Fetched once: a second prepare has nothing to do.
+        let again = std::cell::Cell::new(0);
+        fetch_libraries(&home, &ready, &|_| again.set(again.get() + 1)).unwrap();
+        assert_eq!(again.get(), 0);
+        let _ = std::fs::remove_dir_all(home);
     }
 }

@@ -22,6 +22,7 @@ melon-services = { git = "https://github.com/zinedinp/Melon-Client", branch = "m
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = "0.11.0"
 sha2 = "0.11.3"
 winit = "0.30.13"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
