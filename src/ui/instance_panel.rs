@@ -11,7 +11,7 @@ use super::shell::{Action, Page, Purpose, Shell, Status};
 use crate::catalog;
 use crate::content::Kind as ContentKind;
 use crate::play::PlayState;
-use crate::store::instances::{self, Engine, Instance, LOCAL_VERSION};
+use crate::store::instances::{self, Instance, LOCAL_VERSION};
 use crate::store::shared::{self, Kind};
 use std::path::Path;
 
@@ -129,7 +129,12 @@ impl Shell {
 
         let text_x = icon.right() + 8.0;
         let text_w = right - text_x;
-        cx.label(&instance.name, text_x, head.y + 11.0, text_w, theme::TEXT);
+        // Name, version, then the group on a line of its own.
+        let (name_y, line_y) = match instance.group {
+            Some(_) => (head.y + 6.0, head.y + 19.0),
+            None => (head.y + 11.0, head.y + 24.0),
+        };
+        cx.label(&instance.name, text_x, name_y, text_w, theme::TEXT);
         let (engine, color) = if instance.is_java() {
             let version = instance
                 .java_version
@@ -143,16 +148,10 @@ impl Shell {
             )
         };
         let engine = cx.fit(&engine, text_w / super::kit::SMALL);
-        let w = cx.small(&engine, text_x, head.y + 24.0, color);
+        cx.small(&engine, text_x, line_y, color);
         if let Some(group) = &instance.group {
             let group = cx.tf("panel.group_line", &[group]);
-            cx.small_label(
-                &group,
-                text_x + w + 8.0,
-                head.y + 24.0,
-                text_w - w - 8.0,
-                theme::DIM,
-            );
+            cx.small_label(&group, text_x, line_y + 10.0, text_w, theme::DIM);
         }
     }
 
@@ -429,35 +428,7 @@ impl Shell {
             self.report(set);
             self.reload();
         }
-        self.engine_dropdown(
-            cx,
-            Rect::new(x, y + ROW + 2.0, w, ROW - 2.0),
-            instance,
-            locked,
-        );
-        y + 2.0 * ROW + 2.0
-    }
-
-    fn engine_dropdown(&mut self, cx: &mut Cx, rect: Rect, instance: &Instance, locked: bool) {
-        let engines = [
-            cx.t("engine.melon").to_owned(),
-            cx.t("engine.java").to_owned(),
-        ];
-        let current = usize::from(instance.is_java());
-        let label = cx.tf("panel.engine", &[&engines[current]]);
-        let picked = cx.dropdown("engine", rect, &label, !locked, move || {
-            (engines.to_vec(), Some(current))
-        });
-        if let Some(index) = picked.filter(|i| *i != current) {
-            let engine = if index == 1 {
-                Engine::Java
-            } else {
-                Engine::Melon
-            };
-            let set = instances::set_engine(&self.home, &instance.id, engine);
-            self.report(set);
-            self.reload();
-        }
+        y + ROW + 2.0
     }
 
     /// A Java instance's block, set apart in orange: Minecraft version, runtime, memory.
@@ -470,17 +441,29 @@ impl Shell {
         instance: &Instance,
         locked: bool,
     ) -> f32 {
-        let block = Rect::new(x, y, w, 128.0);
-        cx.frame(block, theme::JAVA_SOFT, theme::alpha(theme::JAVA, 0.45));
-        cx.fill(Rect::new(block.x, block.y, 2.0, block.h), theme::JAVA);
         let (ix, iw) = (x + 8.0, w - 14.0);
-        let mut iy = y + 6.0;
-        cx.small(&cx.t("java.title").to_uppercase(), ix, iy, theme::JAVA);
-        iy += 11.0;
         let version = instance
             .java_version
             .as_deref()
             .unwrap_or(melon_base::home::VERSION);
+        let (key, color) = match (self.disk.java_jar, self.disk.java_runtime) {
+            (false, _) => ("java.no_jar", theme::WARN),
+            (true, false) => ("java.no_runtime", theme::WARN),
+            (true, true) => ("java.ready", theme::DIM),
+        };
+        let text = if key == "java.no_jar" {
+            cx.tf(key, &[version])
+        } else {
+            cx.t(key).to_owned()
+        };
+        // Title, three dropdowns, then the state, however many lines it wraps to.
+        let rows_h = 6.0 + 11.0 + ROW + 2.0 * (ROW + 2.0) + 1.0;
+        let block = Rect::new(x, y, w, rows_h + cx.paragraph_height(&text, iw) + 6.0);
+        cx.frame(block, theme::JAVA_SOFT, theme::alpha(theme::JAVA, 0.45));
+        cx.fill(Rect::new(block.x, block.y, 2.0, block.h), theme::JAVA);
+        let mut iy = y + 6.0;
+        cx.small(&cx.t("java.title").to_uppercase(), ix, iy, theme::JAVA);
+        iy += 11.0;
         let versions = self.java_versions();
         let current = versions.iter().position(|v| v == version);
         let labels: Vec<String> = versions
@@ -587,19 +570,8 @@ impl Shell {
         }
         iy += ROW + 2.0;
 
-        self.engine_dropdown(cx, Rect::new(ix, iy, iw, ROW - 2.0), instance, locked);
-        iy += ROW + 3.0;
+        iy += 1.0;
 
-        let (key, color) = match (self.disk.java_jar, self.disk.java_runtime) {
-            (false, _) => ("java.no_jar", theme::WARN),
-            (true, false) => ("java.no_runtime", theme::WARN),
-            (true, true) => ("java.ready", theme::DIM),
-        };
-        let text = if key == "java.no_jar" {
-            cx.tf(key, &[version])
-        } else {
-            cx.t(key).to_owned()
-        };
         cx.paragraph(&text, ix, iy, iw, color);
         block.bottom()
     }

@@ -43,6 +43,12 @@ pub struct Settings {
     /// Instance groups folded shut in the list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collapsed_groups: Vec<String>,
+    /// The instance groups in the order the list shows them, empty ones too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    /// Instance ids in the order they were dragged into; others follow by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instance_order: Vec<String>,
     /// The first-run setup is still to be finished or skipped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub welcome: bool,

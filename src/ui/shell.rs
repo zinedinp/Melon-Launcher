@@ -103,6 +103,8 @@ pub enum Purpose {
     RenameInstance,
     CopyInstance,
     GroupInstance,
+    NewGroup,
+    RenameGroup,
     AddOffline,
     RenameOffline,
     NewShared,
@@ -116,6 +118,8 @@ pub struct Prompt {
     error: bool,
     /// A new instance for Java Edition.
     java: bool,
+    /// The group a new instance goes into.
+    group: String,
     /// The shared folder being renamed.
     subject: String,
 }
@@ -159,6 +163,8 @@ pub struct Shell {
     notice: Option<(String, Instant)>,
     pub copied_at: Option<Instant>,
     pub grid_scroll: Scroll,
+    /// An instance tile held down, and dragged once the pointer moved.
+    pub grid_drag: Option<super::instance_grid::Drag>,
     pub side_scroll: Scroll,
     pub content: ContentMenu,
     pub textures: Textures,
@@ -280,6 +286,7 @@ impl Shell {
             notice: None,
             copied_at: None,
             grid_scroll: Scroll::default(),
+            grid_drag: None,
             side_scroll: Scroll::default(),
             content: ContentMenu::new(home),
             textures: Textures::default(),
@@ -376,6 +383,7 @@ impl Shell {
     /// Reads the instances again and keeps a valid selection.
     pub fn reload(&mut self) {
         self.instances = instances::list(&self.home);
+        self.settle_groups();
         let selected = self
             .settings
             .instance
@@ -1154,7 +1162,9 @@ impl Shell {
     pub fn open_prompt(&mut self, cx: &Cx, purpose: Purpose, value: &str) {
         let hint = match purpose {
             Purpose::AddOffline | Purpose::RenameOffline => "prompt.hint.profile",
-            Purpose::GroupInstance => "prompt.hint.group",
+            Purpose::GroupInstance | Purpose::NewGroup | Purpose::RenameGroup => {
+                "prompt.hint.group"
+            }
             Purpose::NewShared | Purpose::RenameShared => "prompt.hint.shared",
             _ => "prompt.hint.instance",
         };
@@ -1173,6 +1183,7 @@ impl Shell {
             edit,
             error: false,
             java: false,
+            group: self.new_instance_group(),
             subject: value.to_owned(),
         });
     }
@@ -1197,7 +1208,11 @@ impl Shell {
         let note_h = note.map_or(0.0, |(key, _)| cx.paragraph_height(cx.t(key), inner) + 4.0);
         let h = 26.0
             + 22.0
-            + if new_instance { BUTTON_H + 6.0 } else { 0.0 }
+            + if new_instance {
+                2.0 * (BUTTON_H + 6.0)
+            } else {
+                0.0
+            }
             + note_h
             + 10.0
             + BUTTON_H
@@ -1214,6 +1229,8 @@ impl Shell {
             Purpose::RenameInstance => "prompt.rename_instance",
             Purpose::CopyInstance => "prompt.copy_instance",
             Purpose::GroupInstance => "prompt.group_instance",
+            Purpose::NewGroup => "prompt.new_group",
+            Purpose::RenameGroup => "prompt.rename_group",
             Purpose::AddOffline => "prompt.add_offline",
             Purpose::RenameOffline => "prompt.rename_offline",
             Purpose::NewShared => "prompt.new_shared",
@@ -1244,6 +1261,21 @@ impl Shell {
                 prompt.java = true;
             }
             y += BUTTON_H + 6.0;
+            let groups = self.settings.groups.clone();
+            let current = groups.iter().position(|g| *g == prompt.group);
+            let label = cx.tf("prompt.group_pick", &[&prompt.group]);
+            let shown = groups.clone();
+            let picked = cx.dropdown(
+                "new-instance-group",
+                Rect::new(x, y, inner, BUTTON_H),
+                &label,
+                true,
+                move || (shown, current),
+            );
+            if let Some(index) = picked {
+                prompt.group = groups[index].clone();
+            }
+            y += BUTTON_H + 6.0;
         }
         if let Some((key, color)) = note {
             cx.paragraph(cx.t(key), x, y, inner, color);
@@ -1268,6 +1300,93 @@ impl Shell {
         self.prompt = Some(prompt);
     }
 
+    /// Keeps the groups whole: every instance's group in the list, never none (then `Default`),
+    /// and an instance without a group (made before groups, or by hand) in the first.
+    fn settle_groups(&mut self) {
+        let groups = super::instance_grid::group_list(&self.settings.groups, &self.instances);
+        if groups != self.settings.groups {
+            self.settings.groups = groups;
+            self.settings.save(&self.home);
+        }
+        let first = self.settings.groups[0].clone();
+        let loose: Vec<String> = self
+            .instances
+            .iter()
+            .filter(|i| i.group.is_none())
+            .map(|i| i.id.clone())
+            .collect();
+        for id in &loose {
+            if let Err(e) = instances::set_group(&self.home, id, &first) {
+                melon_base::warn!("instance {id} not put into {first}: {e}");
+            }
+        }
+        if !loose.is_empty() {
+            self.instances = instances::list(&self.home);
+        }
+    }
+
+    /// The group a new instance goes into first: the selected instance's, else the first.
+    fn new_instance_group(&self) -> String {
+        self.selected()
+            .and_then(|i| i.group.clone())
+            .filter(|g| self.settings.groups.contains(g))
+            .or_else(|| self.settings.groups.first().cloned())
+            .unwrap_or_else(|| super::instance_grid::DEFAULT_GROUP.to_owned())
+    }
+
+    /// Whether `name` is a group's already, `except` aside.
+    fn group_taken(&self, name: &str, except: Option<&str>) -> bool {
+        self.settings
+            .groups
+            .iter()
+            .chain(self.instances.iter().filter_map(|i| i.group.as_ref()))
+            .filter(|g| except.is_none_or(|e| !g.eq_ignore_ascii_case(e)))
+            .any(|g| g.eq_ignore_ascii_case(name))
+    }
+
+    /// Gives group `old` the name `new`, its instances with it. False for a name that can't
+    /// be one or is another group's.
+    pub(super) fn rename_group(&mut self, old: &str, new: &str) -> bool {
+        if !instances::valid_name(new) || self.group_taken(new, Some(old)) {
+            return false;
+        }
+        let members: Vec<(String, String)> = self
+            .instances
+            .iter()
+            .filter(|i| i.group.as_deref() == Some(old))
+            .map(|i| (i.id.clone(), i.name.clone()))
+            .collect();
+        for (id, name) in members {
+            if let Err(e) = instances::set_group(&self.home, &id, new) {
+                self.notify(format!("{name}: {e}"));
+                return false;
+            }
+        }
+        for group in self
+            .settings
+            .groups
+            .iter_mut()
+            .chain(self.settings.collapsed_groups.iter_mut())
+            .filter(|g| *g == old)
+        {
+            *group = new.to_owned();
+        }
+        self.settings.save(&self.home);
+        self.reload();
+        true
+    }
+
+    /// A new, empty instance group at the end of the list. False for a name that can't be one
+    /// or is taken.
+    fn add_group(&mut self, name: &str) -> bool {
+        if self.group_taken(name, None) || !instances::valid_name(name) {
+            return false;
+        }
+        self.settings.groups.push(name.to_owned());
+        self.settings.save(&self.home);
+        true
+    }
+
     /// A shared folder was made or renamed. False when that failed.
     fn shared_changed(&mut self, result: std::io::Result<()>) -> bool {
         let done = result.is_ok();
@@ -1290,11 +1409,15 @@ impl Shell {
                 } else {
                     Engine::Melon
                 };
-                instances::create(&home, name, engine).ok()
+                instances::create(&home, name, engine)
+                    .and_then(|made| instances::set_group(&home, &made.id, &prompt.group))
+                    .ok()
             }
             Purpose::CopyInstance => instances::copy(&home, &selected, name).ok(),
             Purpose::RenameInstance => instances::rename(&home, &selected, name).ok(),
             Purpose::GroupInstance => instances::set_group(&home, &selected, name).ok(),
+            Purpose::NewGroup => return self.add_group(name),
+            Purpose::RenameGroup => return self.rename_group(&prompt.subject, name),
             Purpose::AddOffline => {
                 if !self.accounts.add_offline(name) {
                     return false;

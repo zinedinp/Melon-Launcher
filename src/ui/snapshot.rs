@@ -118,6 +118,17 @@ fn pages() -> Vec<(String, Setup)> {
         ("main-melon".into(), |w, _, _| {
             w.shell.select(instances::MELON);
         }),
+        ("main-groups".into(), |w, _, _| {
+            let java = w.shell.settings.instance.clone().unwrap_or_default();
+            instances::set_group(&w.shell.home, &java, "Hardcore and friends").unwrap();
+            w.shell.settings.groups = vec!["Default".into(), "An empty group to drop into".into()];
+            w.shell.reload();
+        }),
+        ("prompt-group".into(), |w, strings, list| {
+            with_cx(strings, list, |cx| {
+                w.shell.open_prompt(cx, Purpose::NewGroup, "");
+            });
+        }),
         ("accounts".into(), |w, _, _| w.shell.page = Page::Accounts),
         ("content".into(), |w, _, _| w.shell.page = Page::Content),
         ("rust-guide".into(), |w, _, _| w.shell.rust_guide = true),
@@ -374,4 +385,192 @@ fn a_scroll_bar_follows_the_pointer_and_takes_the_press() {
         ..Input::default()
     };
     assert_eq!(step(&jump, &mut scroll).0, area.y - 300.0);
+}
+
+/// One frame of the main page with `input`, at the default size.
+fn frame_with(world: &mut World, strings: &Strings, list: &mut DrawList, input: &Input) {
+    list.clear();
+    let mut popup = Popup::default();
+    let mut painter = Painter::new(list, TEXTURES, DEFAULT);
+    let mut cx = Cx::new(&mut painter, strings, input, &mut popup);
+    let status = Status {
+        busy: false,
+        running: None,
+        restoring: false,
+        catalog_checked: true,
+        heads: &world.heads,
+    };
+    let _ = world.shell.frame(&mut cx, &status, false);
+    cx.finish();
+}
+
+#[test]
+fn an_instance_is_dragged_into_a_group_and_before_another() {
+    let home = Home::new("drag");
+    let mut world = world(&home.0);
+    let strings = Strings::new(LANGUAGES[0]);
+    let mut list = DrawList::new();
+    let java = world.shell.settings.instance.clone().unwrap();
+    instances::set_group(&world.shell.home, &java, "Friends").unwrap();
+    world.shell.settings.groups = vec!["Default".into(), "Empty".into()];
+    world.shell.reload();
+    // As drawn at 640x360: the loose row holds Melon latest, then Survival; "Empty" below.
+    let mut drag = |world: &mut World, from: (f32, f32), to: (f32, f32)| {
+        let steps = [
+            Input {
+                mouse: from,
+                click: Some(from),
+                held: true,
+                ..Input::default()
+            },
+            Input {
+                mouse: ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0),
+                held: true,
+                ..Input::default()
+            },
+            Input {
+                mouse: to,
+                held: true,
+                ..Input::default()
+            },
+            Input {
+                mouse: to,
+                ..Input::default()
+            },
+        ];
+        for input in &steps {
+            frame_with(world, &strings, &mut list, input);
+        }
+    };
+    let names = |world: &World| -> Vec<(String, String)> {
+        super::instance_grid::sections(
+            &world.shell.instances,
+            &world.shell.settings.groups,
+            &world.shell.settings.instance_order,
+        )
+        .into_iter()
+        .flat_map(|(g, members)| members.into_iter().map(move |i| (i.name, g.clone())))
+        .collect()
+    };
+    // Survival onto the left half of Melon latest: in front of it.
+    drag(&mut world, (120.0, 103.0), (35.0, 103.0));
+    let order = names(&world);
+    assert!(order[0].0.starts_with("Survival"), "{order:?}");
+    assert_eq!(order[1].0, "Melon latest");
+    // Melon latest (now second) into the empty group.
+    drag(&mut world, (120.0, 103.0), (100.0, 170.0));
+    let melon = world
+        .shell
+        .instances
+        .iter()
+        .find(|i| i.name == "Melon latest")
+        .unwrap();
+    assert_eq!(melon.group.as_deref(), Some("Empty"), "{:?}", names(&world));
+    // A press and let go without moving only selects.
+    let before = names(&world);
+    drag(&mut world, (46.0, 103.0), (46.0, 103.0));
+    assert_eq!(names(&world), before);
+}
+
+#[test]
+fn a_group_is_renamed_with_its_instances_and_one_always_stays() {
+    let home = Home::new("groups");
+    let mut world = world(&home.0);
+    // Instances made before groups land in the one group there then is.
+    assert_eq!(world.shell.settings.groups, ["Default"]);
+    assert!(
+        world
+            .shell
+            .instances
+            .iter()
+            .all(|i| i.group.as_deref() == Some("Default"))
+    );
+    assert!(world.shell.rename_group("Default", "Main"));
+    assert_eq!(world.shell.settings.groups, ["Main"]);
+    assert!(
+        world
+            .shell
+            .instances
+            .iter()
+            .all(|i| i.group.as_deref() == Some("Main"))
+    );
+    // A taken or bad name is refused.
+    world.shell.settings.groups.push("Other".into());
+    assert!(!world.shell.rename_group("Main", "other"));
+    assert!(!world.shell.rename_group("Main", "a/b"));
+    // Edited by hand to none: Default comes back on the next start.
+    std::fs::write(home.0.join("launcher.json"), r#"{"welcome":false}"#).unwrap();
+    for instance in &world.shell.instances {
+        instances::set_group(&home.0, &instance.id, "").unwrap();
+    }
+    let shell = Shell::new(&home.0);
+    assert_eq!(shell.settings.groups, ["Default"]);
+    assert!(
+        shell
+            .instances
+            .iter()
+            .all(|i| i.group.as_deref() == Some("Default"))
+    );
+}
+
+#[test]
+fn groups_are_dragged_folded_and_removed() {
+    let home = Home::new("group-drag");
+    let mut world = world(&home.0);
+    let strings = Strings::new(LANGUAGES[0]);
+    let mut list = DrawList::new();
+    let java = world.shell.settings.instance.clone().unwrap();
+    instances::set_group(&world.shell.home, &java, "Friends").unwrap();
+    world.shell.settings.groups = vec!["Default".into(), "Empty".into()];
+    world.shell.reload();
+    assert_eq!(world.shell.settings.groups, ["Default", "Empty", "Friends"]);
+    let mut gesture = |world: &mut World, from: (f32, f32), to: (f32, f32)| {
+        let steps = [
+            Input {
+                mouse: from,
+                click: Some(from),
+                held: true,
+                ..Input::default()
+            },
+            Input {
+                mouse: to,
+                held: true,
+                ..Input::default()
+            },
+            Input {
+                mouse: to,
+                ..Input::default()
+            },
+        ];
+        for input in &steps {
+            frame_with(world, &strings, &mut list, input);
+        }
+    };
+    // As drawn at 640x360: headers of Default at 75, Empty at 151, Friends at 193.
+    gesture(&mut world, (60.0, 197.0), (60.0, 70.0));
+    assert_eq!(world.shell.settings.groups, ["Friends", "Default", "Empty"]);
+    // A press let go in place folds the group, and the next unfolds it.
+    gesture(&mut world, (60.0, 79.0), (60.0, 79.0));
+    assert_eq!(world.shell.settings.collapsed_groups, ["Friends"]);
+    gesture(&mut world, (60.0, 79.0), (60.0, 79.0));
+    assert!(world.shell.settings.collapsed_groups.is_empty());
+    // Removing a group with an instance deletes the instance and its folder.
+    let folder = world
+        .shell
+        .instances
+        .iter()
+        .find(|i| i.id == java)
+        .unwrap()
+        .path
+        .clone();
+    assert!(folder.is_dir());
+    world.shell.remove_group("Friends");
+    assert_eq!(world.shell.settings.groups, ["Default", "Empty"]);
+    assert!(world.shell.instances.iter().all(|i| i.id != java));
+    assert!(!folder.exists());
+    assert_eq!(world.shell.instances.len(), 2);
+    // The last group stays.
+    world.shell.remove_group("Empty");
+    world.shell.remove_group("Default");
+    assert_eq!(world.shell.settings.groups, ["Default"]);
 }
