@@ -347,12 +347,14 @@ impl Shell {
         self.settings_menu
             .ask_apis(self.home.clone(), self.settings.clone());
         let picked = self.settings.graphics_api;
-        // The picked one stays listed though no client has it (any more).
+        // The picked one stays listed though no client has it (any more), but
+        // DirectX on Windows only.
         let known = self.settings_menu.apis.as_deref().unwrap_or_default();
         let apis: Vec<GraphicsApi> = GraphicsApi::ALL
             .into_iter()
             .filter(|api| {
-                *api != GraphicsApi::DirectX12 || known.contains(api) || picked == Some(*api)
+                api.is_everywhere()
+                    || cfg!(windows) && (known.contains(api) || picked == Some(*api))
             })
             .collect();
         let current = picked

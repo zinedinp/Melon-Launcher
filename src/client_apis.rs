@@ -1,4 +1,4 @@
-//! Which graphics APIs a Melon client draws with (`melon --apis`): DirectX 12 is offered and
+//! Which graphics APIs a Melon client draws with (`melon --apis`): DirectX is offered and
 //! asked for only where the client has it.
 
 use crate::cdn;
@@ -71,7 +71,7 @@ pub fn on_disk(home: &Path, settings: &Settings) -> Vec<GraphicsApi> {
     if cfg!(windows) {
         for client in clients {
             found.extend(of(&client));
-            if found.contains(&GraphicsApi::DirectX12) {
+            if GraphicsApi::ALL.iter().all(|api| found.contains(api)) {
                 break;
             }
         }
@@ -89,8 +89,12 @@ mod tests {
     #[test]
     fn a_clients_answer_is_read() {
         assert_eq!(
-            parse("vulkan\r\ndirectx12\r\nmetal\r\n"),
-            [GraphicsApi::Vulkan, GraphicsApi::DirectX12]
+            parse("vulkan\r\ndirectx12\r\ndirectx11\r\nmetal\r\n"),
+            [
+                GraphicsApi::Vulkan,
+                GraphicsApi::DirectX12,
+                GraphicsApi::DirectX11
+            ]
         );
         assert_eq!(parse(""), []);
     }

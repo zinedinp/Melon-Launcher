@@ -419,7 +419,7 @@
   "settings.folders": "Ordner",
   "settings.general": "Allgemein",
   "settings.graphics_api": "Grafikschnittstelle",
-  "settings.graphics_api_default": "Standard (Vulkan, sonst DirectX 12 oder OpenGL)",
+  "settings.graphics_api_default": "Standard (Vulkan, sonst DirectX oder OpenGL)",
   "settings.graphics_api_note": "Womit Melon zeichnet. Gilt ab dem nächsten Start von Melon-Instanzen; im Spiel ist die Einstellung gesperrt.",
   "settings.java": "Java",
   "settings.java_memory": "Arbeitsspeicher",

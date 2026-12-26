@@ -9,7 +9,7 @@ use crate::lang::Strings;
 use crate::play::{self, Client, Facts, Install};
 use crate::self_update;
 use crate::store::instances::{self, Instance};
-use crate::store::settings::{GraphicsApi, Settings};
+use crate::store::settings::Settings;
 use crate::store::shared;
 use crate::ui::heads::Heads;
 use crate::ui::kit::paint::{self, Painter, Textures};
@@ -594,10 +594,8 @@ fn spawn_game(
         }
         // An unknown API would end the start.
         match settings.graphics_api {
-            Some(GraphicsApi::DirectX12)
-                if !client_apis::of(&client).contains(&GraphicsApi::DirectX12) =>
-            {
-                missing_api = Some(GraphicsApi::DirectX12);
+            Some(api) if !api.is_everywhere() && !client_apis::of(&client).contains(&api) => {
+                missing_api = Some(api);
             }
             Some(api) => {
                 cmd.args(["--api", api.flag()]);
