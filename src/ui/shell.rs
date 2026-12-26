@@ -1,6 +1,7 @@
 //! The launcher window: the quick bar on top, instances on the left, the selected instance on
 //! the right, and the account and settings menus over them.
 
+use super::asked::{Asked, Known};
 use super::content::ContentMenu;
 use super::heads::Heads;
 use super::kit::Rect;
@@ -19,6 +20,7 @@ use crate::assets;
 use crate::catalog;
 use crate::cdn;
 use crate::java_play;
+use crate::loaders::{self, Loader, Release};
 use crate::play::{self, Facts, Install, PlayState};
 use crate::self_update;
 use crate::store::instances::{self, Engine, Instance};
@@ -191,6 +193,11 @@ pub struct Shell {
     /// on Play. Empty while offline.
     pub mojang_releases: Vec<String>,
     mojang_rx: Option<Receiver<Vec<String>>>,
+    /// Each loader's versions per Minecraft version, newest first; none when it doesn't run
+    /// that version.
+    loader_releases: Asked<(Loader, String), Vec<Release>>,
+    /// The Minecraft versions each loader runs.
+    loader_games: Asked<Loader, Vec<String>>,
 }
 
 /// What a line in the quick bar opens when clicked.
@@ -301,6 +308,8 @@ impl Shell {
             local_rx: None,
             mojang_releases: Vec::new(),
             mojang_rx: None,
+            loader_releases: Asked::default(),
+            loader_games: Asked::default(),
         };
         shell.scan_local();
         shell.list_mojang_releases();
@@ -345,6 +354,60 @@ impl Shell {
         }
     }
 
+    /// `loader`'s versions for `minecraft`, newest first; asked for the first time they are
+    /// wanted.
+    pub(super) fn loader_releases(
+        &mut self,
+        loader: Loader,
+        minecraft: &str,
+    ) -> Known<Vec<Release>> {
+        self.loader_releases
+            .get((loader, minecraft.to_owned()), |(loader, minecraft)| {
+                loaders::versions(*loader, minecraft)
+            })
+    }
+
+    /// The Minecraft versions `loader` runs, asked for the first time they are wanted.
+    pub(super) fn loader_games(&mut self, loader: Loader) -> Known<Vec<String>> {
+        self.loader_games
+            .get(loader, |loader| loaders::games(*loader))
+    }
+
+    /// Whether `loader` runs `minecraft`; while that is not known (offline, say), it may.
+    pub(super) fn loader_runs(&mut self, loader: Loader, minecraft: &str) -> bool {
+        match self.loader_games(loader) {
+            Known::Got(games) => games.iter().any(|g| g == minecraft),
+            Known::Asking | Known::Failed => true,
+        }
+    }
+
+    /// The loaders a Java instance of `minecraft` can pick: those that run it.
+    pub(super) fn offered_loaders(&mut self, minecraft: &str) -> Vec<Loader> {
+        Loader::ALL
+            .into_iter()
+            .filter(|l| self.loader_runs(*l, minecraft))
+            .collect()
+    }
+
+    /// The Minecraft versions a Java instance with `loader` can be set to: with a mod loader,
+    /// only those it runs.
+    pub(super) fn java_versions_for(&mut self, loader: Option<Loader>) -> Vec<String> {
+        let mut versions = self.java_versions();
+        if let Some(loader) = loader
+            && let Known::Got(games) = self.loader_games(loader)
+        {
+            versions.retain(|v| games.contains(v));
+        }
+        versions
+    }
+
+    /// Seeds the loaders' answers, as if their servers had given them.
+    #[cfg(test)]
+    pub(super) fn answer_loader_games(&mut self, loader: Loader, games: &[&str]) {
+        let games = games.iter().map(|g| (*g).to_owned()).collect();
+        self.loader_games.answer(loader, games);
+    }
+
     /// The versions a Java instance can be set to: those found here, then Mojang's.
     pub fn java_versions(&self) -> Vec<String> {
         let mut all: Vec<String> = self
@@ -359,6 +422,8 @@ impl Shell {
 
     /// Takes in the search's result once it ended.
     fn poll_local(&mut self) {
+        self.loader_releases.poll();
+        self.loader_games.poll();
         if let Some(rx) = &self.mojang_rx
             && let Ok(releases) = rx.try_recv()
         {
@@ -406,9 +471,17 @@ impl Shell {
     /// Points the content column at the selected instance and reads its folders again.
     pub(super) fn refresh_content(&mut self) {
         let target = self.selected().map(|i| {
+            let java = i.is_java().then(|| crate::content::JavaGame {
+                minecraft: i
+                    .java_version
+                    .clone()
+                    .unwrap_or_else(|| melon_base::home::VERSION.to_owned()),
+                loader: i.java_loader,
+            });
             (
                 i.path.clone(),
                 crate::store::shared::options_file(&self.home, i),
+                java,
             )
         });
         self.content.set_instance(target);

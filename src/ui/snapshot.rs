@@ -118,6 +118,13 @@ fn pages() -> Vec<(String, Setup)> {
         ("main-melon".into(), |w, _, _| {
             w.shell.select(instances::MELON);
         }),
+        ("main-fabric".into(), |w, _, _| {
+            let java = w.shell.settings.instance.clone().unwrap_or_default();
+            let loader = Some(crate::loaders::Loader::Fabric);
+            instances::set_java_loader(&w.shell.home, &java, loader, Some("0.20.1".into()))
+                .unwrap();
+            w.shell.reload();
+        }),
         ("main-groups".into(), |w, _, _| {
             let java = w.shell.settings.instance.clone().unwrap_or_default();
             instances::set_group(&w.shell.home, &java, "Hardcore and friends").unwrap();
@@ -130,7 +137,41 @@ fn pages() -> Vec<(String, Setup)> {
             });
         }),
         ("accounts".into(), |w, _, _| w.shell.page = Page::Accounts),
-        ("content".into(), |w, _, _| w.shell.page = Page::Content),
+        ("content".into(), |w, _, _| {
+            w.shell.select(instances::MELON);
+            w.shell.page = Page::Content;
+        }),
+        ("content-java".into(), |w, _, _| {
+            let java = w.shell.settings.instance.clone().unwrap_or_default();
+            let loader = Some(crate::loaders::Loader::NeoForge);
+            instances::set_java_loader(&w.shell.home, &java, loader, None).unwrap();
+            w.shell.reload();
+            w.shell.page = Page::Content;
+        }),
+        ("content-java-browse".into(), |w, _, _| {
+            let java = w.shell.settings.instance.clone().unwrap_or_default();
+            let loader = Some(crate::loaders::Loader::Quilt);
+            instances::set_java_loader(&w.shell.home, &java, loader, None).unwrap();
+            w.shell.reload();
+            w.shell.page = Page::Content;
+            let hit = |slug: &str, title: &str| crate::web::modrinth::Hit {
+                project_id: slug.into(),
+                slug: slug.into(),
+                title: title.into(),
+                description: "Makes the game faster without changing how it looks".into(),
+                author: "someone".into(),
+                downloads: 123_456,
+                icon_url: None,
+                categories: ["fabric", "forge", "neoforge", "quilt", "optimization"]
+                    .map(String::from)
+                    .to_vec(),
+                project_type: "mod".into(),
+            };
+            w.shell.content.show_java_mods_found(vec![
+                hit("sodium", "Sodium"),
+                hit("a-mod", "A mod with a rather long name for the row"),
+            ]);
+        }),
         ("rust-guide".into(), |w, _, _| w.shell.rust_guide = true),
         ("welcome-client".into(), |w, _, _| {
             w.shell.welcome = Some(Welcome::new());
@@ -573,4 +614,31 @@ fn groups_are_dragged_folded_and_removed() {
     world.shell.remove_group("Empty");
     world.shell.remove_group("Default");
     assert_eq!(world.shell.settings.groups, ["Default"]);
+}
+
+#[test]
+fn only_loaders_and_minecraft_versions_that_go_together_are_offered() {
+    use crate::loaders::Loader;
+    let home = Home::new("offered");
+    let mut world = world(&home.0);
+    let shell = &mut world.shell;
+    shell.mojang_releases = vec!["26.4.1".into(), "26.3".into()];
+    shell.answer_loader_games(Loader::Quilt, &["26.3", "26.4-pre-1"]);
+    for loader in [Loader::Fabric, Loader::Forge, Loader::NeoForge] {
+        shell.answer_loader_games(loader, &["26.3", "26.4.1"]);
+    }
+    assert_eq!(
+        shell.offered_loaders("26.4.1"),
+        [Loader::Fabric, Loader::Forge, Loader::NeoForge]
+    );
+    assert_eq!(shell.offered_loaders("26.3"), Loader::ALL);
+    assert_eq!(shell.java_versions_for(Some(Loader::Quilt)), ["26.3"]);
+    let all = shell.java_versions_for(None);
+    assert!(all.iter().any(|v| v == "26.4.1") && all.iter().any(|v| v == "26.3"));
+    assert!(
+        shell
+            .java_versions_for(Some(Loader::NeoForge))
+            .iter()
+            .any(|v| v == "26.4.1")
+    );
 }

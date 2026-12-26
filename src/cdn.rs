@@ -98,7 +98,7 @@ const UA: &str = concat!(
     " (https://github.com/zinedinp/Melon-Launcher)"
 );
 
-/// CDN folder for this build's OS and arch (`linux-x86-64`, `windows-x86-64`, …).
+/// CDN folder for this build's OS and arch (`linux-x86-64`, `windows-x86-64`, ...).
 pub fn platform_folder() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => "linux-x86-64",
@@ -121,7 +121,7 @@ pub fn game_bin() -> &'static str {
     if cfg!(windows) { "melon.exe" } else { "melon" }
 }
 
-/// Directory of a game version: `…/cdn/game/<version>/<os-arch>/`.
+/// Directory of a game version: `.../cdn/game/<version>/<os-arch>/`.
 pub fn game_url_for(cdn: &Cdn, version: &str) -> String {
     format!("{}/game/{version}/{}/", cdn.origin, platform_folder())
 }
@@ -135,7 +135,7 @@ pub fn launcher_bin() -> &'static str {
     }
 }
 
-/// Directory of a launcher version: `…/cdn/launcher/<version>/<os-arch>/`.
+/// Directory of a launcher version: `.../cdn/launcher/<version>/<os-arch>/`.
 pub fn launcher_url_for(cdn: &Cdn, version: &str) -> String {
     format!("{}/launcher/{version}/{}/", cdn.origin, platform_folder())
 }
@@ -283,7 +283,7 @@ pub fn sha256_file(path: &Path) -> Option<String> {
 }
 
 pub fn fetch_text(url: &str) -> Result<String, String> {
-    let mut response = patient(ureq::get(url).header("User-Agent", UA))
+    let mut response = patient(crate::download::agent().get(url).header("User-Agent", UA))
         .call()
         .map_err(|e| e.to_string())?;
     if !response.status().is_success() {

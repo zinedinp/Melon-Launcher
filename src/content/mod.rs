@@ -3,12 +3,14 @@
 
 pub mod export;
 pub mod hashes;
+pub mod jars;
 pub mod mods;
 pub mod plugins;
 pub mod shaders;
 pub mod sources;
 pub mod wasm;
 
+use crate::loaders::Loader;
 use hashes::Stamp;
 use melon_base::shaderpack::Format;
 use sources::{Record, Sources};
@@ -26,6 +28,15 @@ pub enum Kind {
 
 impl Kind {
     pub const ALL: [Kind; 3] = [Kind::Mods, Kind::Plugins, Kind::Shaders];
+
+    /// The kinds an instance holds: a Java game has no Pumpkin plugins.
+    pub fn of(java: bool) -> &'static [Kind] {
+        if java {
+            &[Kind::Mods, Kind::Shaders]
+        } else {
+            &Kind::ALL
+        }
+    }
 
     /// The folder below the instance.
     pub fn folder(self) -> &'static str {
@@ -96,12 +107,22 @@ impl Entry {
     }
 }
 
+/// What a Java instance's mods are made for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JavaGame {
+    pub minecraft: String,
+    pub loader: Option<Loader>,
+}
+
 /// What the selected instance holds.
 #[derive(Default)]
 pub struct Contents {
     pub game_dir: Option<PathBuf>,
-    /// The `options.txt` the instance's next game reads.
+    /// The `options.txt` the instance's next game reads; for a Java game Iris's settings, which
+    /// say the shader pack it runs.
     pub options: Option<PathBuf>,
+    /// For a Java instance its game: its mods are jars, it has no plugins.
+    pub java: Option<JavaGame>,
     pub state: mods::State,
     pub mods: Vec<Entry>,
     pub plugins: Vec<Entry>,
@@ -124,12 +145,64 @@ fn existing(path: PathBuf) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
+/// A Java instance's mods: what each jar says of itself, its download record over that.
+fn read_jars(dir: &Path) -> Vec<Entry> {
+    let sources = Sources::load(dir);
+    jars::list(dir)
+        .into_iter()
+        .map(|jar| {
+            let source = sources.files.get(&jar.file).cloned();
+            let meta = jar.meta;
+            let icon = match (&source, meta.icon) {
+                (
+                    Some(Record {
+                        icon_url: Some(url),
+                        ..
+                    }),
+                    _,
+                ) => Icon::Url(url.clone()),
+                (_, Some(inside)) => Icon::Zip(jar.path.clone(), inside),
+                _ => Icon::None,
+            };
+            let named = |own: String, recorded: Option<&String>| match own.is_empty() {
+                true => recorded.cloned().unwrap_or_default(),
+                false => own,
+            };
+            let name = named(meta.name, source.as_ref().map(|r| &r.title));
+            Entry {
+                name: if name.is_empty() {
+                    jar.file.clone()
+                } else {
+                    name
+                },
+                version: named(meta.version, source.as_ref().map(|r| &r.version)),
+                description: named(meta.description, source.as_ref().map(|r| &r.description)),
+                api: source.as_ref().and_then(|r| r.api.clone()),
+                id: Some(meta.id).filter(|id| !id.is_empty()),
+                enabled: Some(jar.enabled),
+                icon,
+                stamp: hashes::stamp(&jar.path),
+                file: jar.file,
+                path: jar.path,
+                source,
+                ..Entry::default()
+            }
+        })
+        .collect()
+}
+
 impl Contents {
-    /// Reads an instance's folders; `options` is the `options.txt` its game reads.
-    pub fn load(game_dir: PathBuf, options: PathBuf) -> Self {
+    /// Reads an instance's folders; `options` is the `options.txt` its game reads. A Java
+    /// instance's game reads Iris's settings instead.
+    pub fn load(game_dir: PathBuf, options: PathBuf, java: Option<JavaGame>) -> Self {
+        let options = match java {
+            Some(_) => shaders::iris_file(&game_dir),
+            None => options,
+        };
         let mut contents = Self {
             game_dir: Some(game_dir),
             options: Some(options),
+            java,
             ..Self::default()
         };
         contents.reload();
@@ -175,10 +248,19 @@ impl Contents {
     /// Reads the folders again.
     pub fn reload(&mut self) {
         self.seen = self.files();
-        self.active_shader = self.options.as_deref().and_then(shaders::active);
+        self.active_shader = match self.java {
+            Some(_) => self.options.as_deref().and_then(shaders::iris_active),
+            None => self.options.as_deref().and_then(shaders::active),
+        };
         let Some(game_dir) = self.game_dir.clone() else {
             return;
         };
+        if self.java.is_some() {
+            self.mods = read_jars(&game_dir.join(Kind::Mods.folder()));
+            self.plugins = Vec::new();
+            self.shaders = self.read_shaders(&game_dir.join(Kind::Shaders.folder()));
+            return;
+        }
         self.state = mods::State::load(&game_dir);
         self.mods = self.read_mods(&game_dir);
         self.plugins = self.read_plugins(&game_dir.join(Kind::Plugins.folder()));
@@ -371,7 +453,19 @@ impl Contents {
             return Ok(());
         };
         let on = entry.enabled != Some(true);
+        let java = self.java.is_some();
         match kind {
+            Kind::Mods if java => {
+                jars::set_enabled(&entry.path, on).map_err(|e| format!("{}: {e}", entry.file))?;
+            }
+            Kind::Shaders if java => {
+                let Some(options) = &self.options else {
+                    return Ok(());
+                };
+                let pick = on.then_some(entry.file.as_str());
+                shaders::set_iris_active(options, pick)
+                    .map_err(|e| format!("iris.properties: {e}"))?;
+            }
             Kind::Mods => {
                 let Some(id) = &entry.id else {
                     return Ok(());
@@ -410,9 +504,10 @@ impl Contents {
             return Ok(());
         };
         let failed = |e: std::io::Error| format!("{}: {e}", entry.file);
+        let java = self.java.is_some();
         match kind {
-            Kind::Mods => mods::delete(&game_dir, &entry.path).map_err(failed)?,
-            Kind::Plugins | Kind::Shaders => {
+            Kind::Mods if !java => mods::delete(&game_dir, &entry.path).map_err(failed)?,
+            Kind::Mods | Kind::Plugins | Kind::Shaders => {
                 if entry.path.is_dir() {
                     std::fs::remove_dir_all(&entry.path).map_err(failed)?;
                 } else {
@@ -424,7 +519,11 @@ impl Contents {
                     && entry.enabled == Some(true)
                     && let Some(options) = &self.options
                 {
-                    shaders::set_active(options, None).map_err(|e| format!("options.txt: {e}"))?;
+                    match java {
+                        true => shaders::set_iris_active(options, None),
+                        false => shaders::set_active(options, None),
+                    }
+                    .map_err(|e| format!("{}: {e}", file_name(options)))?;
                 }
             }
         }
@@ -449,7 +548,7 @@ mod tests {
         mod_zip(&dir.join("mods/hello.zip"), "hello");
         std::fs::write(dir.join("plugins/hello.wasm"), b"").unwrap();
         std::fs::write(dir.join("plugins/Other.wasm"), b"").unwrap();
-        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
+        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"), None);
         assert_eq!(contents.mods[0].api.as_deref(), Some("API 1"));
         let copy = &contents.plugins[0];
         assert_eq!(
@@ -477,7 +576,7 @@ mod tests {
     #[test]
     fn files_put_in_by_hand_are_noticed() {
         let dir = crate::store::scratch("contents-by-hand");
-        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
+        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"), None);
         assert!(!contents.reload_changed());
         for kind in Kind::ALL {
             std::fs::create_dir_all(dir.join(kind.folder())).unwrap();
@@ -511,7 +610,7 @@ mod tests {
         let newer = mods::tests::manifest("newer", "")
             .replace("api = 1", &format!("api = {}", mods::game_api() + 1));
         mods::tests::zip_with(&dir.join("mods/newer.zip"), &newer);
-        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"));
+        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"), None);
         let entry = &contents.mods[0];
         assert_eq!(
             (entry.name.as_str(), entry.id.as_deref(), entry.enabled),
@@ -527,6 +626,63 @@ mod tests {
     }
 
     #[test]
+    fn a_java_instance_lists_jars_and_runs_its_pack_through_iris() {
+        let dir = crate::store::scratch("contents-java");
+        let mods = dir.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::create_dir_all(dir.join("shaderpacks/BSL/shaders")).unwrap();
+        std::fs::write(mods.join("sodium.jar"), "no zip, but a jar by name").unwrap();
+        mod_zip(&mods.join("melon.zip"), "melon");
+        std::fs::write(dir.join("plugins/p.wasm"), "").unwrap();
+        Sources::add(
+            &mods,
+            "sodium.jar",
+            Record {
+                site: sources::Site::Modrinth,
+                project: "AANobbMI".into(),
+                title: "Sodium".into(),
+                description: "Fast".into(),
+                version: "0.8.0".into(),
+                api: Some("fabric, quilt".into()),
+                icon_url: Some("https://cdn/sodium.png".into()),
+                page: None,
+            },
+        )
+        .unwrap();
+        let java = JavaGame {
+            minecraft: "26.4.1".into(),
+            loader: Some(Loader::Fabric),
+        };
+        let mut contents = Contents::load(dir.clone(), dir.join("options.txt"), Some(java));
+        // The jar, by its record; no Melon mod zip, no plugin.
+        assert_eq!(contents.mods.len(), 1);
+        let sodium = &contents.mods[0];
+        assert_eq!(
+            (sodium.name.as_str(), sodium.version.as_str()),
+            ("Sodium", "0.8.0")
+        );
+        assert_eq!(sodium.icon, Icon::Url("https://cdn/sodium.png".into()));
+        assert!(contents.plugins.is_empty());
+
+        contents.switch(Kind::Mods, 0).unwrap();
+        assert!(mods.join("sodium.jar.disabled").is_file());
+        assert_eq!(contents.mods[0].enabled, Some(false));
+        assert_eq!(contents.mods[0].name, "Sodium", "its record follows it");
+
+        contents.switch(Kind::Shaders, 0).unwrap();
+        let iris = dir.join("config/iris.properties");
+        assert_eq!(shaders::iris_active(&iris).as_deref(), Some("BSL"));
+        assert!(!dir.join("options.txt").exists());
+        assert_eq!(contents.shaders[0].enabled, Some(true));
+
+        contents.delete(Kind::Mods, 0).unwrap();
+        assert!(!mods.join("sodium.jar.disabled").exists());
+        assert!(Sources::load(&mods).files.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn the_running_shader_pack_is_let_go_when_deleted() {
         let dir = crate::store::scratch("contents-delete");
         std::fs::create_dir_all(dir.join("shaderpacks/Folder/shaders")).unwrap();
@@ -534,7 +690,7 @@ mod tests {
         std::fs::write(dir.join("plugins/Chat.wasm"), b"").unwrap();
         let options = dir.join("options.txt");
         shaders::set_active(&options, Some("Folder")).unwrap();
-        let mut contents = Contents::load(dir.clone(), options.clone());
+        let mut contents = Contents::load(dir.clone(), options.clone(), None);
         assert_eq!(contents.shaders[0].enabled, Some(true));
         contents.delete(Kind::Shaders, 0).unwrap();
         assert!(contents.shaders.is_empty() && !dir.join("shaderpacks/Folder").exists());

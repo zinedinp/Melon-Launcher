@@ -12,7 +12,7 @@ pub const MANIFEST: &str = "melon-pack.json";
 /// The manifest's layout version.
 const FORMAT: u32 = 1;
 
-/// The mods as lines "Name Version (id) sha256:…"; switched-off ones marked.
+/// The mods as lines "Name Version (id) sha256:..."; switched-off ones marked.
 pub fn list_text(mods: &[Entry], sha: impl Fn(&Entry) -> Option<String>) -> String {
     mods.iter()
         .map(|entry| {

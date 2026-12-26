@@ -1,10 +1,12 @@
 //! Downloading content: mods from the MelonMC portal, plugins from the Pumpkin market, shader
-//! packs from Modrinth.
+//! packs from Modrinth. A Java instance's mods come from Modrinth too, for its loader and
+//! Minecraft version.
 
 use super::rows::{ICON, ROW_H, title_line};
 use super::{ContentMenu, draw_icon};
 use crate::content::sources::Site;
 use crate::content::{Icon, Kind};
+use crate::loaders::Loader;
 use crate::store::cleanup::human_size;
 use crate::ui::kit::theme;
 use crate::ui::kit::{BUTTON_H, Btn, Cx, Rect, Scroll, TextField};
@@ -121,6 +123,8 @@ pub(super) struct Browse {
     mods: Search<melon::Mod>,
     plugins: Search<pumpkin::Plugin>,
     shaders: Search<modrinth::Hit>,
+    /// A Java instance's mods.
+    java_mods: Search<modrinth::Hit>,
     /// Downloads under way: project id, title and job.
     installing: Vec<(String, String, Job<PathBuf>)>,
     /// Mod downloads that replace a zip switched off for its mod API: the new one is switched
@@ -128,10 +132,27 @@ pub(super) struct Browse {
     revive: Vec<PathBuf>,
 }
 
+impl Browse {
+    /// Another game is selected: the searches that depend on it start over.
+    pub(super) fn forget_game(&mut self) {
+        self.shaders = Search::default();
+        self.java_mods = Search::default();
+    }
+}
+
 impl ContentMenu {
+    /// The Minecraft version content is looked for: a Java instance's, else Melon's.
+    fn game(&self) -> String {
+        match &self.contents.java {
+            Some(java) => java.minecraft.clone(),
+            None => melon_base::home::VERSION.to_owned(),
+        }
+    }
+
     /// Takes in finished searches and downloads.
     pub(super) fn poll_jobs(&mut self, cx: &Cx) {
         self.browse.mods.poll();
+        self.browse.java_mods.poll();
         self.browse.plugins.poll();
         self.browse.shaders.poll();
         self.poll_export(cx);
@@ -183,6 +204,7 @@ impl ContentMenu {
 
     pub(super) fn browse_view(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
         match self.kind {
+            Kind::Mods if self.contents.java.is_some() => self.java_mod_browse(cx, textures, area),
             Kind::Mods => self.mod_browse(cx, textures, area),
             Kind::Plugins => self.plugin_browse(cx, textures, area),
             Kind::Shaders => self.shader_browse(cx, textures, area),
@@ -443,8 +465,152 @@ impl ContentMenu {
         }
     }
 
+    /// Mods for a Java instance from Modrinth: only those for its loader and Minecraft version,
+    /// as nothing else would start.
+    fn java_mod_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
+        let game = self.game();
+        let Some(loader) = self.contents.java.as_ref().and_then(|j| j.loader) else {
+            cx.paragraph(
+                cx.t("browse.java_no_loader"),
+                area.x + 8.0,
+                area.y + 10.0,
+                area.w - 16.0,
+                theme::DIM,
+            );
+            return;
+        };
+        let search = &mut self.browse.java_mods;
+        let field = search
+            .field
+            .get_or_insert_with(|| TextField::new(cx.t("browse.search_hint")));
+        let row = area.y;
+        let field_w = (area.w - 320.0).max(120.0);
+        let mut go = cx
+            .field(
+                field,
+                Rect::new(area.x + 1.0, row + 1.0, field_w - 2.0, BUTTON_H - 2.0),
+            )
+            .submitted;
+        let mut x = area.x + field_w + 6.0;
+        let sorts: Vec<String> = modrinth::SORTS
+            .iter()
+            .map(|(_, key)| cx.t(key).to_owned())
+            .collect();
+        let current = search.choice;
+        let label = sorts[current].clone();
+        let picked = cx.dropdown(
+            "modrinth-mod-sort",
+            Rect::new(x, row, 130.0, BUTTON_H),
+            &label,
+            true,
+            move || (sorts, Some(current)),
+        );
+        if let Some(choice) = picked.filter(|c| *c != search.choice) {
+            search.choice = choice;
+            go = true;
+        }
+        x += 136.0;
+        go |= cx.button(
+            Rect::new(x, row, 70.0, BUTTON_H),
+            cx.t("browse.search"),
+            Btn::PRIMARY,
+        );
+        if cx.button(
+            Rect::new(area.right() - 90.0, row, 90.0, BUTTON_H),
+            cx.t("browse.website"),
+            Btn::NORMAL,
+        ) {
+            melon_base::platform::open_url(modrinth::MOD_SITE);
+        }
+        if go || (!search.ran && search.job.is_none()) {
+            start_java_mods(search, false, &game, loader);
+        }
+        // The filter the search runs with: the instance's loader (Quilt runs Fabric's mods
+        // too) and Minecraft version.
+        let line_y = row + BUTTON_H + 5.0;
+        let mut x = area.x;
+        x += cx.small(cx.t("browse.filter"), x, line_y, theme::DIM) + 5.0;
+        for tag in loader.runs() {
+            let name = Loader::of_modrinth(tag).map_or(*tag, Loader::name);
+            x += filter_chip(cx, name, x, line_y) + 4.0;
+        }
+        x += filter_chip(cx, &game, x, line_y) + 6.0;
+        let chips = Rect::new(area.x, line_y - 2.0, x - area.x, 11.0);
+        cx.tooltip(chips, &cx.tf("browse.filter_tip", &[loader.name(), &game]));
+        cx.small_label(
+            cx.t("browse.java_mod_note"),
+            x,
+            line_y,
+            area.right() - x,
+            theme::FAINT,
+        );
+
+        let mods = &self.contents.mods;
+        let cards: Vec<Card> = self
+            .browse
+            .java_mods
+            .results
+            .iter()
+            .map(|hit| Card {
+                project: hit.project_id.clone(),
+                title: hit.title.clone(),
+                version: String::new(),
+                // The loaders searched for, not every one the project has.
+                api: hit
+                    .tagged(loader.runs())
+                    .into_iter()
+                    .map(|tag| Loader::of_modrinth(tag).map_or(tag, Loader::name))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                line: hit.description.clone(),
+                by: cx.tf("browse.by", &[&hit.author, &hit.downloads.to_string()]),
+                icon: hit.icon_url.clone().map_or(Icon::None, Icon::Url),
+                page: Some(hit.page()),
+                installed: mods.iter().any(|e| {
+                    e.source
+                        .as_ref()
+                        .is_some_and(|r| r.site == Site::Modrinth && r.project == hit.project_id)
+                }),
+                update: false,
+            })
+            .collect();
+        let list = Rect::new(
+            area.x,
+            row + BUTTON_H + 18.0,
+            area.w,
+            area.bottom() - row - BUTTON_H - 18.0,
+        );
+        let search = &self.browse.java_mods;
+        let state = (
+            search.job.is_some(),
+            search.appending,
+            search.more,
+            search.error.clone(),
+            search.ran,
+        );
+        let mut scroll = std::mem::take(&mut self.browse.java_mods.scroll);
+        let ask = self.cards(cx, textures, list, &cards, &mut scroll, state);
+        self.browse.java_mods.scroll = scroll;
+        match ask {
+            Some(Ask::Install(i)) => {
+                let hit = self.browse.java_mods.results[i].clone();
+                if let Some(dir) = self.folder(Kind::Mods) {
+                    let loaders = loader.runs().iter().map(|l| (*l).to_owned()).collect();
+                    let job = modrinth::install_mod(dir, hit.clone(), game, loaders);
+                    self.browse
+                        .installing
+                        .push((hit.project_id, hit.title, job));
+                }
+            }
+            Some(Ask::More) => start_java_mods(&mut self.browse.java_mods, true, &game, loader),
+            Some(Ask::Page(url)) => melon_base::platform::open_url(&url),
+            None => {}
+        }
+    }
+
     fn shader_browse(&mut self, cx: &mut Cx, textures: &mut Textures, area: Rect) {
-        let game = melon_base::home::VERSION;
+        let game = self.game();
+        let game = game.as_str();
         let search = &mut self.browse.shaders;
         let field = search
             .field
@@ -496,7 +662,7 @@ impl ContentMenu {
             melon_base::platform::open_url(modrinth::SITE);
         }
         if go || (!search.ran && search.job.is_none()) {
-            start_shaders(search, false);
+            start_shaders(search, false, game);
         }
         cx.small_label(
             cx.t("browse.modrinth_note"),
@@ -556,7 +722,7 @@ impl ContentMenu {
                         .push((hit.project_id, hit.title, job));
                 }
             }
-            Some(Ask::More) => start_shaders(&mut self.browse.shaders, true),
+            Some(Ask::More) => start_shaders(&mut self.browse.shaders, true, game),
             Some(Ask::Page(url)) => melon_base::platform::open_url(&url),
             None => {}
         }
@@ -706,13 +872,48 @@ fn start_plugins(search: &mut Search<pumpkin::Plugin>, more: bool) {
     });
 }
 
-fn start_shaders(search: &mut Search<modrinth::Hit>, more: bool) {
+fn start_shaders(search: &mut Search<modrinth::Hit>, more: bool, game: &str) {
     let text = search.text(more);
     let index = modrinth::SORTS[search.choice].0;
     let offset = if more { search.results.len() } else { 0 };
-    let game = search.game_only.then_some(melon_base::home::VERSION);
+    let game = search.game_only.then(|| game.to_owned());
     search.start(more, move || {
-        let results = modrinth::search(&text, index, offset, game)?;
+        let results = modrinth::search(&text, index, offset, game.as_deref())?;
+        let more = offset + results.hits.len() < results.total_hits;
+        Ok((results.hits, more))
+    });
+}
+
+#[cfg(test)]
+impl ContentMenu {
+    /// Shows the Java mod search with `hits` found, without asking Modrinth.
+    pub(crate) fn show_java_mods_found(&mut self, hits: Vec<modrinth::Hit>) {
+        self.kind = Kind::Mods;
+        self.view = super::View::Browse;
+        self.browse.java_mods.ran = true;
+        self.browse.java_mods.results = hits;
+    }
+}
+
+/// A filter as a small framed word on the line under the search; returns its width.
+fn filter_chip(cx: &mut Cx, text: &str, x: f32, y: f32) -> f32 {
+    let w = (cx.text_width(text) * crate::ui::kit::SMALL + 8.0).round();
+    cx.frame(
+        Rect::new(x, y - 2.0, w, 11.0),
+        theme::ACCENT_SOFT,
+        theme::alpha(theme::ACCENT, 0.6),
+    );
+    cx.small(text, x + 4.0, y, theme::TEXT);
+    w
+}
+
+fn start_java_mods(search: &mut Search<modrinth::Hit>, more: bool, game: &str, loader: Loader) {
+    let text = search.text(more);
+    let index = modrinth::SORTS[search.choice].0;
+    let offset = if more { search.results.len() } else { 0 };
+    let game = game.to_owned();
+    search.start(more, move || {
+        let results = modrinth::search_mods(&text, index, offset, Some(&game), loader.runs())?;
         let more = offset + results.hits.len() < results.total_hits;
         Ok((results.hits, more))
     });

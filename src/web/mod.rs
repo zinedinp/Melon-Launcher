@@ -29,7 +29,7 @@ const ICON_FETCHES: usize = 4;
 
 /// GETs `url` with `query` and reads the JSON answer.
 pub fn get_json<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Result<T, String> {
-    let mut request = ureq::get(url).header("User-Agent", UA);
+    let mut request = crate::download::agent().get(url).header("User-Agent", UA);
     for (key, value) in query {
         request = request.query(*key, *value);
     }
@@ -39,7 +39,7 @@ pub fn get_json<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Resul
 
 /// POSTs `body` to `url` as JSON and reads the JSON answer.
 fn post_json<T: DeserializeOwned>(url: &str, body: &serde_json::Value) -> Result<T, String> {
-    let mut response = patient(ureq::post(url).header("User-Agent", UA))
+    let mut response = patient(crate::download::agent().post(url).header("User-Agent", UA))
         .send_json(body)
         .map_err(|e| e.to_string())?;
     response.body_mut().read_json().map_err(|e| e.to_string())
@@ -47,7 +47,7 @@ fn post_json<T: DeserializeOwned>(url: &str, body: &serde_json::Value) -> Result
 
 /// GETs `url`'s bytes, at most `limit` of them.
 fn get_bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let mut response = patient(ureq::get(url).header("User-Agent", UA))
+    let mut response = patient(crate::download::agent().get(url).header("User-Agent", UA))
         .call()
         .map_err(|e| e.to_string())?;
     response
@@ -129,7 +129,7 @@ impl<T: Send + 'static> Job<T> {
     /// How far a download is, 0 to 1.
     pub fn fraction(&self) -> Option<f32> {
         let (done, total) = (*self.progress.lock().ok()?)?;
-        (total > 0).then(|| done as f32 / total as f32)
+        (total > 0).then_some(done as f32 / total as f32)
     }
 }
 

@@ -1,5 +1,6 @@
 //! The shader packs of an instance and which one the game runs (`melon.shaderPack` in its
-//! `options.txt`). The game loads them; the launcher lists them and picks one.
+//! `options.txt`; for a Java instance, Iris's `config/iris.properties`). The game loads them;
+//! the launcher lists them and picks one.
 
 use melon_base::shaderpack::Format;
 use std::path::{Path, PathBuf};
@@ -92,6 +93,59 @@ pub fn set_active(options: &Path, pack: Option<&str>) -> std::io::Result<()> {
     std::fs::write(options, lines.join("\n") + "\n")
 }
 
+/// Where Iris keeps which pack a Java instance runs.
+pub fn iris_file(game_dir: &Path) -> PathBuf {
+    game_dir.join("config").join("iris.properties")
+}
+
+/// A Java properties value as written: backslashes escaped, as Iris reads them back.
+fn property(value: &str) -> String {
+    value.replace('\\', "\\\\")
+}
+
+/// The value of `key` in a properties text.
+fn property_of(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (k, v) = line.split_once(['=', ':'])?;
+        (k.trim() == key).then(|| v.trim().replace("\\\\", "\\"))
+    })
+}
+
+/// The pack Iris runs, when it runs one.
+pub fn iris_active(file: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
+    if property_of(&text, "enableShaders").is_some_and(|on| on == "false") {
+        return None;
+    }
+    property_of(&text, "shaderPack").filter(|name| !name.is_empty())
+}
+
+/// Has Iris run `pack` (none: no pack), keeping its other settings.
+pub fn set_iris_active(file: &Path, pack: Option<&str>) -> std::io::Result<()> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let wanted = [
+        ("shaderPack", property(pack.unwrap_or_default())),
+        ("enableShaders", pack.is_some().to_string()),
+    ];
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|line| {
+            let key = line.split_once(['=', ':']).map(|(k, _)| k.trim());
+            !wanted.iter().any(|(w, _)| Some(*w) == key)
+        })
+        .map(str::to_owned)
+        .collect();
+    lines.extend(wanted.iter().map(|(key, value)| format!("{key}={value}")));
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(file, lines.join("\n") + "\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +162,24 @@ mod tests {
         assert_eq!(names, ["Bliss.zip", "BSL"]);
         assert_eq!(found[0].zip_bytes, Some(3));
         assert_eq!(found[1].zip_bytes, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn iris_runs_the_pack_picked_for_a_java_instance() {
+        let dir = crate::store::scratch("shaders-iris");
+        let file = iris_file(&dir);
+        assert_eq!(iris_active(&file), None);
+        set_iris_active(&file, Some("Complementary.zip")).unwrap();
+        assert_eq!(iris_active(&file).as_deref(), Some("Complementary.zip"));
+        std::fs::write(&file, "#Iris\nmaxShadowRenderDistance=32\nshaderPack=BSL\n").unwrap();
+        assert_eq!(iris_active(&file).as_deref(), Some("BSL"));
+        set_iris_active(&file, None).unwrap();
+        assert_eq!(iris_active(&file), None);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "#Iris\nmaxShadowRenderDistance=32\nshaderPack=\nenableShaders=false\n"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

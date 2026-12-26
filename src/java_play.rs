@@ -1,6 +1,7 @@
 //! Start a Java Edition instance from a client jar and its version JSON.
 
 use crate::java_runtime;
+use crate::loaders::{self, Loader};
 use crate::store::instances::Instance;
 use crate::store::java;
 use crate::store::settings::Settings;
@@ -113,7 +114,7 @@ pub fn prepare_client(
     }
     let version = instance.java_version.as_deref().unwrap_or(home::VERSION);
     let id = home::version_folder(version).ok_or_else(|| format!("{version} is no version"))?;
-    log(format!("Looking up Minecraft {id}…"));
+    log(format!("Looking up Minecraft {id}..."));
     let listed = mojang_versions()?
         .into_iter()
         .find(|v| v.id == id)
@@ -126,7 +127,7 @@ pub fn prepare_client(
     let (Some(url), Some(sha1)) = (client["url"].as_str(), client["sha1"].as_str()) else {
         return Err(format!("the version file of {id} names no client"));
     };
-    log(format!("Downloading Minecraft {id}…"));
+    log(format!("Downloading Minecraft {id}..."));
     let jar = (
         dir.join(format!("{id}.jar")),
         url.to_owned(),
@@ -150,7 +151,7 @@ pub fn prepare_objects(
     if ready.minecraft != cache || instance.mojang_java {
         return Ok(());
     }
-    let version = resolve(read_json(&ready.json)?, &ready.minecraft)?;
+    let version = version_file(home, instance, &ready)?;
     let index = &version["assetIndex"];
     let (Some(id), Some(url), Some(sha1)) = (
         index["id"].as_str().and_then(home::version_folder),
@@ -171,7 +172,7 @@ pub fn prepare_objects(
         return Ok(());
     }
     log(format!(
-        "Downloading {} sounds and languages…",
+        "Downloading {} sounds and languages...",
         missing.len()
     ));
     crate::java_runtime::download_all(&missing, log)
@@ -274,7 +275,11 @@ pub fn locate(home: &Path, instance: &Instance) -> Option<Ready> {
         instance.path.join(format!("{version}.jar")),
         instance.path.join("client.jar"),
     ];
-    if let Some(found) = prepare::scan_for(home, version) {
+    // Forge's and NeoForge's installers patched the client in the cache, and their libraries
+    // are under its folder: they start from there.
+    if instance.java_loader.is_some_and(Loader::installs) {
+        candidates.truncate(1);
+    } else if let Some(found) = prepare::scan_for(home, version) {
         candidates.insert(0, found.jar);
     }
     for jar in candidates {
@@ -372,8 +377,7 @@ pub fn command(
 ) -> Result<Command, String> {
     let ready =
         locate(home, instance).ok_or("No Java client jar / version JSON on this machine.")?;
-    let version = read_json(&ready.json)?;
-    let version = resolve(version, &ready.minecraft)?;
+    let version = version_file(home, instance, &ready)?;
     let java = runtime(home, settings, instance, &version)
         .ok_or("No Java runtime: set one in the settings, or install Java.")?;
     let os = os_name();
@@ -400,7 +404,10 @@ pub fn command(
     let assets = if instance.mojang_java {
         ready.minecraft.join("assets")
     } else {
-        mojang_assets(&ready, &version).unwrap_or_else(|| assets_dir.join(id))
+        // Where [`prepare_assets`] extracts them: by the Minecraft version, which a loader
+        // profile's id is not.
+        let minecraft = instance.java_version.as_deref().unwrap_or(home::VERSION);
+        mojang_assets(&ready, &version).unwrap_or_else(|| assets_dir.join(minecraft))
     };
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let vars: HashMap<&str, String> = HashMap::from([
@@ -606,12 +613,18 @@ fn resolve_from(version: Value, minecraft: &Path, seen: &mut Vec<String>) -> Res
         .join("versions")
         .join(safe_rel(&parent)?)
         .join(format!("{parent}.json"));
-    let mut merged = resolve_from(read_json(&file)?, minecraft, seen)?;
+    let parent_file = resolve_from(read_json(&file)?, minecraft, seen)?;
+    Ok(merge(&version, parent_file))
+}
+
+/// `version` on top of its resolved parent: its libraries replace the parent's of the same
+/// name and come first, its arguments follow the parent's, every other key overrides.
+fn merge(version: &Value, mut merged: Value) -> Value {
     let jar = version["jar"]
         .as_str()
         .or(merged["jar"].as_str())
         .or(merged["id"].as_str())
-        .unwrap_or(&parent)
+        .unwrap_or_default()
         .to_string();
     let own: Vec<Value> = version["libraries"].as_array().cloned().unwrap_or_default();
     let named: std::collections::HashSet<String> = own.iter().map(library_key).collect();
@@ -647,7 +660,83 @@ fn resolve_from(version: Value, minecraft: &Path, seen: &mut Vec<String>) -> Res
     }
     merged["libraries"] = Value::Array(libraries);
     merged["jar"] = jar.into();
-    Ok(merged)
+    merged
+}
+
+/// The instance's version file: the client's, resolved, with the loader profile the instance
+/// starts with on top of it.
+fn version_file(home: &Path, instance: &Instance, ready: &Ready) -> Result<Value, String> {
+    let vanilla = resolve(read_json(&ready.json)?, &ready.minecraft)?;
+    let Some(loader) = instance.java_loader else {
+        return Ok(vanilla);
+    };
+    let minecraft = instance.java_version.as_deref().unwrap_or(home::VERSION);
+    let version = instance
+        .java_loader_version
+        .as_deref()
+        .ok_or_else(|| format!("No {} version chosen for this instance", loader.name()))?;
+    let path = loaders::profile_path(home, &loader.profile_id(minecraft, version));
+    let profile = read_json(&path)
+        .map_err(|e| format!("The {} {version} profile is missing: {e}", loader.name()))?;
+    Ok(merge(&profile, vanilla))
+}
+
+/// Fetches the loader profile the instance starts with, or runs the loader's installer; with
+/// no version chosen yet, the newest stable one is picked and kept on the instance.
+pub fn prepare_loader(
+    home: &Path,
+    settings: &Settings,
+    instance: &Instance,
+    log: &dyn Fn(String),
+) -> Result<Instance, String> {
+    let Some(loader) = instance.java_loader else {
+        return Ok(instance.clone());
+    };
+    let minecraft = instance.java_version.as_deref().unwrap_or(home::VERSION);
+    // A version picked before, or one from another loader's list, may not run it: Quilt's
+    // would stop at the client's classes. Offline the profile kept before is tried.
+    if let Ok(false) = loaders::supports(loader, minecraft) {
+        return Err(format!(
+            "{} does not run Minecraft {minecraft} yet: pick another loader or Minecraft version",
+            loader.name()
+        ));
+    }
+    let mut instance = instance.clone();
+    let version = match instance.java_loader_version.clone() {
+        Some(version) => version,
+        None => {
+            log(format!("Looking up {} for {minecraft}...", loader.name()));
+            let list = loaders::versions(loader, minecraft)?;
+            let newest = loaders::newest(&list).ok_or_else(|| {
+                format!("{} has no version for Minecraft {minecraft}", loader.name())
+            })?;
+            let version = newest.version.clone();
+            instance = crate::store::instances::set_java_loader(
+                home,
+                &instance.id,
+                Some(loader),
+                Some(version.clone()),
+            )
+            .map_err(|e| format!("{}: {e}", instance.id))?;
+            version
+        }
+    };
+    if loaders::profile_path(home, &loader.profile_id(minecraft, &version)).is_file() {
+        return Ok(instance);
+    }
+    // The installer runs on the Java the game will.
+    let java = match locate(home, &instance) {
+        Some(ready) if loader.installs() => {
+            let vanilla = resolve(read_json(&ready.json)?, &ready.minecraft)?;
+            runtime(home, settings, &instance, &vanilla)
+        }
+        _ => None,
+    };
+    if !loader.installs() {
+        log(format!("Loading {} {version}...", loader.name()));
+    }
+    loaders::ensure_profile(home, loader, minecraft, &version, java.as_deref(), log)?;
+    Ok(instance)
 }
 
 /// Where a library comes from: its path under a `libraries` folder, its URL, its SHA-1.
@@ -852,18 +941,22 @@ pub fn prepare_libraries(
     log: &dyn Fn(String),
 ) -> Result<(), String> {
     match locate(home, instance) {
-        Some(ready) => fetch_libraries(home, &ready, log),
+        Some(ready) => fetch_libraries(home, &version_file(home, instance, &ready)?, &ready, log),
         None => Ok(()),
     }
 }
 
 /// [`prepare_libraries`] for the client `ready`.
-fn fetch_libraries(home: &Path, ready: &Ready, log: &dyn Fn(String)) -> Result<(), String> {
-    let version = resolve(read_json(&ready.json)?, &ready.minecraft)?;
+fn fetch_libraries(
+    home: &Path,
+    version: &Value,
+    ready: &Ready,
+    log: &dyn Fn(String),
+) -> Result<(), String> {
     let dirs = library_dirs(home, ready);
     let mut fetch = Vec::new();
     let mut unreachable = Vec::new();
-    for found in needed(&version, os_name()) {
+    for found in needed(version, os_name()) {
         let path = library_file(&dirs, &found.rel)?;
         if path.is_file() {
             continue;
@@ -882,7 +975,7 @@ fn fetch_libraries(home: &Path, ready: &Ready, log: &dyn Fn(String)) -> Result<(
     if fetch.is_empty() {
         return Ok(());
     }
-    log(format!("Downloading {} missing libraries…", fetch.len()));
+    log(format!("Downloading {} missing libraries...", fetch.len()));
     crate::java_runtime::download_all(&fetch, log)
 }
 
@@ -897,6 +990,7 @@ pub fn prepare_runtime(
     let Some(ready) = locate(home, instance) else {
         return Ok(());
     };
+    // The client says which Java it needs; a loader profile, maybe not installed yet, doesn't.
     let version = resolve(read_json(&ready.json)?, &ready.minecraft)?;
     let wanted = java_runtime::Wanted::of(&version);
     let fetched = java_runtime::installed(home, &wanted.component);
@@ -1255,6 +1349,78 @@ mod tests {
     }
 
     #[test]
+    fn a_loader_profile_goes_on_top_of_the_client() {
+        let home = crate::store::scratch("java-loader-profile");
+        let cache = home::minecraft_cache(&home);
+        let dir = cache.join("versions").join("26.4.1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let vanilla = serde_json::json!({
+            "id": "26.4.1",
+            "mainClass": "net.minecraft.client.main.Main",
+            "arguments": {"game": ["--username", "${auth_player_name}"], "jvm": ["-Xss1M"]},
+            "libraries": [{"name": "org.ow2.asm:asm:9.0", "downloads": {"artifact": {
+                "path": "org/ow2/asm/asm/9.0/asm-9.0.jar",
+                "url": "https://libraries.minecraft.net/org/ow2/asm/asm/9.0/asm-9.0.jar"
+            }}}]
+        });
+        std::fs::write(dir.join("26.4.1.json"), vanilla.to_string()).unwrap();
+        let ready = Ready {
+            jar: dir.join("26.4.1.jar"),
+            json: dir.join("26.4.1.json"),
+            minecraft: cache.clone(),
+        };
+        let mut instance = crate::store::instances::tests_instance(&home.join("instance"));
+        instance.java_version = Some("26.4.1".into());
+        // Without a loader the client's own file.
+        let plain = version_file(&home, &instance, &ready).unwrap();
+        assert_eq!(plain["mainClass"], "net.minecraft.client.main.Main");
+
+        let id = loaders::Loader::Fabric.profile_id("26.4.1", "0.20.1");
+        let profile = serde_json::json!({
+            "id": id,
+            "inheritsFrom": "26.4.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "arguments": {"game": [], "jvm": ["-DFabricMcEmu= net.minecraft.client.main.Main "]},
+            "libraries": [
+                {"name": "org.ow2.asm:asm:9.9", "url": "https://maven.fabricmc.net/"},
+                {"name": "net.fabricmc:fabric-loader:0.20.1", "url": "https://maven.fabricmc.net/"}
+            ]
+        });
+        let path = loaders::profile_path(&home, &id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, profile.to_string()).unwrap();
+        instance.java_loader = Some(loaders::Loader::Fabric);
+        // A loader with no version yet is picked on Play, not guessed here.
+        assert!(version_file(&home, &instance, &ready).is_err());
+        instance.java_loader_version = Some("0.20.1".into());
+        let file = version_file(&home, &instance, &ready).unwrap();
+        assert_eq!(
+            file["mainClass"],
+            "net.fabricmc.loader.impl.launch.knot.KnotClient"
+        );
+        assert_eq!(file["jar"], "26.4.1");
+        assert_eq!(file["arguments"]["jvm"].as_array().unwrap().len(), 2);
+        assert_eq!(file["arguments"]["game"].as_array().unwrap().len(), 2);
+        // The loader's asm replaces the client's, its own libraries come from its Maven.
+        let wanted = needed(&file, "linux");
+        let rels: Vec<&str> = wanted.iter().map(|a| a.rel.as_str()).collect();
+        assert_eq!(
+            rels,
+            [
+                "org/ow2/asm/asm/9.9/asm-9.9.jar",
+                "net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"
+            ]
+        );
+        assert_eq!(
+            wanted[1].url.as_deref(),
+            Some(
+                "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"
+            )
+        );
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
     fn a_disallow_rule_after_an_allow_wins() {
         let rules = serde_json::json!([
             {"action": "allow"},
@@ -1294,8 +1460,8 @@ mod tests {
             minecraft: minecraft.clone(),
         };
         let log = |line: String| eprintln!("{line}");
-        fetch_libraries(&home, &ready, &log).unwrap();
         let version = resolve(file, &minecraft).unwrap();
+        fetch_libraries(&home, &version, &ready, &log).unwrap();
         let dirs = library_dirs(&home, &ready);
         let cp = classpath(&version, &ready, &dirs, os_name()).unwrap();
         assert!(cp.len() > 50);
@@ -1317,8 +1483,127 @@ mod tests {
         assert!(text.contains("Missing required option"), "{text}");
         // Fetched once: a second prepare has nothing to do.
         let again = std::cell::Cell::new(0);
-        fetch_libraries(&home, &ready, &|_| again.set(again.get() + 1)).unwrap();
+        fetch_libraries(&home, &version, &ready, &|_| again.set(again.get() + 1)).unwrap();
         assert_eq!(again.get(), 0);
+
+        // The same client with Fabric on top: its profile and libraries are fetched, and its
+        // loader starts the game.
+        let list = loaders::versions(loaders::Loader::Fabric, "26.4.1").unwrap();
+        instance.java_loader = Some(loaders::Loader::Fabric);
+        instance.java_loader_version = Some(loaders::newest(&list).unwrap().version.clone());
+        prepare_loader(&home, &settings, &instance, &log).unwrap();
+        let version = version_file(&home, &instance, &ready).unwrap();
+        fetch_libraries(&home, &version, &ready, &log).unwrap();
+        let cp = classpath(&version, &ready, &dirs, os_name()).unwrap();
+        assert!(cp.iter().all(|p| p.is_file()));
+        let cp: Vec<String> = cp.iter().map(|p| p.display().to_string()).collect();
+        let main = version["mainClass"].as_str().unwrap();
+        // Fabric would go on to open the game: it is stopped once its loader said it runs.
+        let mut game = std::process::Command::new(&java)
+            .current_dir(&home)
+            .args(["-cp", &cp.join(separator), main])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let lines = std::io::BufRead::lines(std::io::BufReader::new(game.stdout.take().unwrap()));
+        let loading = lines
+            .map_while(Result::ok)
+            .take(200)
+            .find(|line| line.contains("Loading Minecraft 26.4.1 with Fabric Loader"));
+        let _ = game.kill();
+        let _ = game.wait();
+        assert!(loading.is_some(), "Fabric did not start");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// NeoForge and Forge for 26.4.1, Quilt for 26.3, from nothing: the client, its Java, the
+    /// installer run and the libraries are fetched, and the real command gets the game as far
+    /// as its window, which a test without a display has none for. Quilt, which doesn't run
+    /// 26.4.1, is refused for it. Needs the network.
+    #[test]
+    #[ignore = "downloads clients, Forge, NeoForge, Quilt and a runtime"]
+    fn loaders_start_the_versions_they_run() {
+        let home = crate::store::scratch("java-installers");
+        let mut instance = crate::store::instances::tests_instance(&home.join("instance"));
+        // NeoForge's own loading window would stop it before the game's.
+        std::fs::create_dir_all(instance.path.join("config")).unwrap();
+        std::fs::write(
+            instance.path.join("config/fml.toml"),
+            "earlyWindowControl = false\n",
+        )
+        .unwrap();
+        let settings = Settings::default();
+        let log = |line: String| eprintln!("{line}");
+        let player = Player::from_account(Some(&Account::Offline {
+            username: "Steve".into(),
+        }));
+        // Quilt's meta server answers for 26.4.1 too, with loaders that can't read its classes.
+        assert!(
+            loaders::versions(Loader::Quilt, "26.4.1")
+                .unwrap()
+                .is_empty()
+        );
+        instance.java_version = Some("26.4.1".into());
+        instance.java_loader = Some(Loader::Quilt);
+        instance.java_loader_version = Some("0.24.0".into());
+        let refused = prepare_loader(&home, &settings, &instance, &log).unwrap_err();
+        assert!(
+            refused.contains("does not run Minecraft 26.4.1"),
+            "{refused}"
+        );
+        for (loader, minecraft) in [
+            (Loader::Quilt, "26.3"),
+            (Loader::NeoForge, "26.4.1"),
+            (Loader::Forge, "26.4.1"),
+        ] {
+            instance.java_version = Some(minecraft.into());
+            instance.java_loader = Some(loader);
+            let list = loaders::versions(loader, minecraft).unwrap();
+            instance.java_loader_version = Some(loaders::newest(&list).unwrap().version.clone());
+            prepare_client(&home, &instance, &log).unwrap();
+            prepare_runtime(&home, &settings, &instance, &log).unwrap();
+            prepare_loader(&home, &settings, &instance, &log).unwrap();
+            prepare_libraries(&home, &instance, &log).unwrap();
+            let assets = home.join("assets");
+            prepare_assets(&home, &instance, &assets, &log).unwrap();
+            let mut cmd = command(&home, &settings, &instance, &assets, &player, None).unwrap();
+            let out = cmd
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert!(
+                text.contains("Backend library: LWJGL"),
+                "{loader:?}: {text}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// Every sound and language file of 26.4.1, thousands of small files, arrives in one go:
+    /// needs the network.
+    #[test]
+    #[ignore = "downloads a client's assets from Mojang"]
+    fn a_clients_objects_are_all_fetched() {
+        let home = crate::store::scratch("java-objects-live");
+        let mut instance = crate::store::instances::tests_instance(&home.join("instance"));
+        // NeoForge keeps the client in the launcher's cache, where the objects go.
+        instance.java_loader = Some(Loader::NeoForge);
+        let list = loaders::versions(Loader::NeoForge, "26.4.1").unwrap();
+        instance.java_loader_version = Some(loaders::newest(&list).unwrap().version.clone());
+        instance.java_version = Some("26.4.1".into());
+        let settings = Settings::default();
+        let log = |line: String| eprintln!("{line}");
+        prepare_client(&home, &instance, &log).unwrap();
+        prepare_runtime(&home, &settings, &instance, &log).unwrap();
+        prepare_loader(&home, &settings, &instance, &log).unwrap();
+        prepare_objects(&home, &instance, &log).unwrap();
+        let index =
+            read_json(&home::minecraft_cache(&home).join("assets/indexes/36.json")).unwrap();
+        let objects = home::minecraft_cache(&home).join("assets/objects");
+        assert!(missing_objects(&index, &objects).is_empty());
         let _ = std::fs::remove_dir_all(home);
     }
 

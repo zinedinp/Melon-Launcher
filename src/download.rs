@@ -3,12 +3,15 @@
 
 use crate::cdn::{Progress, hex};
 use sha2::Digest;
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use ureq::RequestBuilder;
 use ureq::http::{Response, header};
+use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 
 /// For finding the server and for the connection with its TLS handshake, each.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -19,6 +22,80 @@ const ATTEMPTS: u32 = 4;
 /// The wait before the second try; it doubles with each further one.
 const RETRY_WAIT: Duration = Duration::from_secs(1);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
+
+/// How long a name lookup is used again.
+const LOOKUP_KEPT: Duration = Duration::from_secs(300);
+
+/// The agent every request goes through. Thousands of small files (a client's sounds, a Java
+/// runtime) must cost a few name lookups and handshakes, not one each: so many lookups make a
+/// home network's name server (a Pi-hole allows 1000 a minute) stop answering the whole
+/// computer, and downloads fail with "Device or resource busy". Its connections are kept, more
+/// per host than downloads run side by side, and its lookups too.
+pub fn agent() -> &'static ureq::Agent {
+    static AGENT: LazyLock<ureq::Agent> =
+        LazyLock::new(|| pooled(ureq::unversioned::resolver::DefaultResolver::default()));
+    &AGENT
+}
+
+/// An agent that keeps its connections and `resolver`'s answers.
+fn pooled(resolver: impl Resolver) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .max_idle_connections(32)
+        .max_idle_connections_per_host(8)
+        .build();
+    ureq::Agent::with_parts(
+        config,
+        ureq::unversioned::transport::DefaultConnector::new(),
+        Lookups {
+            inner: resolver,
+            kept: Mutex::new(HashMap::new()),
+        },
+    )
+}
+
+/// Name lookups, kept for [`LOOKUP_KEPT`]: ureq asks its resolver on every request, before it
+/// looks for a kept connection. (`unversioned` is ureq's API outside its semver promise.)
+struct Lookups<R> {
+    inner: R,
+    /// By scheme and host with port.
+    kept: Mutex<HashMap<String, (ResolvedSocketAddrs, Instant)>>,
+}
+
+impl<R> std::fmt::Debug for Lookups<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Lookups")
+    }
+}
+
+impl<R: Resolver> Resolver for Lookups<R> {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let key = format!(
+            "{}://{}",
+            uri.scheme_str().unwrap_or_default(),
+            uri.authority().map_or("", |a| a.as_str())
+        );
+        let kept = self
+            .kept
+            .lock()
+            .ok()
+            .and_then(|kept| kept.get(&key).cloned());
+        if let Some((addrs, at)) = kept
+            && at.elapsed() < LOOKUP_KEPT
+        {
+            return Ok(addrs);
+        }
+        let addrs = self.inner.resolve(uri, config, timeout)?;
+        if let Ok(mut kept) = self.kept.lock() {
+            kept.insert(key, (addrs.clone(), Instant::now()));
+        }
+        Ok(addrs)
+    }
+}
 
 /// `request` with limits on silence instead of on its whole duration.
 pub fn patient<B>(request: RequestBuilder<B>) -> RequestBuilder<B> {
@@ -115,7 +192,7 @@ impl Transfer<'_> {
                 return Err(error);
             }
             (self.progress)(Progress {
-                line: format!("{error}, trying again…"),
+                line: format!("{error}, trying again..."),
                 bytes: None,
             });
             std::thread::sleep(RETRY_WAIT * 2u32.pow(failed - 1));
@@ -129,7 +206,9 @@ impl Transfer<'_> {
         } else {
             0
         };
-        let mut request = ureq::get(self.url).header(header::USER_AGENT, self.user_agent);
+        let mut request = agent()
+            .get(self.url)
+            .header(header::USER_AGENT, self.user_agent);
         if have > 0 {
             request = request.header(header::RANGE, format!("bytes={have}-"));
             if let Some(etag) = etag.as_deref() {
@@ -266,6 +345,77 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
     use std::thread::JoinHandle;
+
+    /// Answers every name with this computer, counting the lookups.
+    #[derive(Debug)]
+    struct Counting {
+        port: u16,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Resolver for Counting {
+        fn resolve(
+            &self,
+            _: &ureq::http::Uri,
+            _: &ureq::config::Config,
+            _: ureq::unversioned::transport::NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut addrs = self.empty();
+            addrs.push(std::net::SocketAddr::from(([127, 0, 0, 1], self.port)));
+            Ok(addrs)
+        }
+    }
+
+    /// A server answering "hello" to any number of requests on each connection.
+    fn hello_server() -> u16 {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in server.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut stream = stream;
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        if line == "\r\n" {
+                            let answer = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+                            if stream.write_all(answer.as_bytes()).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_host_is_looked_up_once_for_many_requests() {
+        let port = hello_server();
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let agent = pooled(Counting {
+            port,
+            calls: std::sync::Arc::clone(&calls),
+        });
+        for i in 0..100 {
+            let url = format!("http://assets.melon.invalid:{port}/objects/{i}");
+            let body = agent
+                .get(&url)
+                .call()
+                .unwrap()
+                .body_mut()
+                .read_to_string()
+                .unwrap();
+            assert_eq!(body, "hello");
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 
     /// Answers one connection with each of `answers`, then is gone; gives back the `Range`s.
     fn server(answers: Vec<Vec<u8>>) -> (String, JoinHandle<Vec<Option<String>>>) {

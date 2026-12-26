@@ -192,6 +192,8 @@ mod tests {
             path: "a".into(),
             engine,
             java_version: None,
+            java_loader: None,
+            java_loader_version: None,
             mojang_java: false,
             group: None,
             played_secs: 0,

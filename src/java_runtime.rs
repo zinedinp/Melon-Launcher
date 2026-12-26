@@ -2,7 +2,7 @@
 //! into the launcher's cache when no runtime on this machine is the major version a client
 //! asks for.
 //!
-//! `all.json` names, per platform and component (`java-runtime-epsilon`, `jre-legacy`, …), a
+//! `all.json` names, per platform and component (`java-runtime-epsilon`, `jre-legacy`, ...), a
 //! file manifest by SHA-1; the manifest lists every file with its SHA-1, directories and links.
 
 use crate::download::download_checked;
@@ -122,7 +122,10 @@ pub fn ensure(home: &Path, wanted: &Wanted, log: &dyn Fn(String)) -> Result<Path
     let dir = root(home, &wanted.component);
     let marker = dir.join(MARKER);
     let parent = dir.parent().unwrap_or(&dir).to_path_buf();
-    log(format!("Looking up Mojang's {} runtime…", wanted.component));
+    log(format!(
+        "Looking up Mojang's {} runtime...",
+        wanted.component
+    ));
     let index = match fetch_json(INDEX, None, &parent.join("all.json")) {
         Ok(index) => index,
         Err(e) => {
@@ -190,7 +193,7 @@ pub fn ensure(home: &Path, wanted: &Wanted, log: &dyn Fn(String)) -> Result<Path
         }
     }
     log(format!(
-        "Downloading Java {} ({}, {} files)…",
+        "Downloading Java {} ({}, {} files)...",
         wanted.major,
         wanted.component,
         fetch.len()
@@ -307,6 +310,64 @@ fn link(path: &Path, target: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many small files over a few connections, kept open and used again: one connection each
+    /// floods the resolver until lookups fail with "Device or resource busy".
+    #[test]
+    fn many_files_share_a_few_connections() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let connections = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&connections);
+        std::thread::spawn(move || {
+            for stream in server.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut stream = stream;
+                    loop {
+                        // One request: lines up to the empty one.
+                        let mut line = String::new();
+                        loop {
+                            line.clear();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if line == "\r\n" {
+                                break;
+                            }
+                        }
+                        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+                        if stream.write_all(answer.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        let dir = crate::store::scratch("runtime-pool");
+        let files: Vec<Fetch> = (0..120)
+            .map(|i| {
+                let url = format!("http://127.0.0.1:{port}/objects/{i}");
+                (dir.join(format!("{i}")), url, None)
+            })
+            .collect();
+        download_all(&files, &|_| {}).unwrap();
+        assert!(
+            files
+                .iter()
+                .all(|(path, _, _)| std::fs::read(path).unwrap() == b"hello")
+        );
+        let used = connections.load(Ordering::SeqCst);
+        assert!(
+            used <= WORKERS,
+            "{used} connections for {} files",
+            files.len()
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_version_file_names_its_runtime() {

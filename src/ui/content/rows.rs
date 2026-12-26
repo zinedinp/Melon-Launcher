@@ -69,6 +69,7 @@ impl ContentMenu {
         let count = self.contents.entries(kind).len();
         if count == 0 {
             let key = match kind {
+                Kind::Mods if self.contents.java.is_some() => "content.no_java_mods",
                 Kind::Mods => "content.no_mods",
                 Kind::Plugins => "content.no_plugins",
                 Kind::Shaders => "content.no_shaders",

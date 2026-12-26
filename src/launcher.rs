@@ -204,11 +204,14 @@ impl RunningState {
             if let Some(key) = &account_key {
                 java_play::prepare_session(&home, key, &log)?;
             }
+            let settings = Settings::load(&home);
             java_play::prepare_client(&home, &instance, &log)?;
+            // Forge's and NeoForge's installers run on the client's Java.
+            java_play::prepare_runtime(&home, &settings, &instance, &log)?;
+            let instance = java_play::prepare_loader(&home, &settings, &instance, &log)?;
             java_play::prepare_objects(&home, &instance, &log)?;
             java_play::prepare_assets(&home, &instance, &assets, &log)?;
             java_play::prepare_libraries(&home, &instance, &log)?;
-            java_play::prepare_runtime(&home, &Settings::load(&home), &instance, &log)?;
             if let Some(provider) = provider {
                 crate::authlib::ensure(&home, &log)?;
                 if let Err(e) = crate::authlib::save_metadata(&home, &provider) {
@@ -247,6 +250,8 @@ impl RunningState {
                 self.progress = None;
                 // A refreshed session is on disk: the list must not save the old one over it.
                 self.shell.reload_accounts();
+                // The loader version picked for the instance shows in its panel.
+                self.shell.reload();
                 Some(job.request)
             }
             Err(error) => {

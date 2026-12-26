@@ -18,7 +18,7 @@ impl Runtime {
         self.version.as_deref().and_then(major_of)
     }
 
-    /// "Java 21.0.3  C:\…\bin\java.exe"
+    /// "Java 21.0.3  C:\...\bin\java.exe"
     pub fn label(&self) -> String {
         match &self.version {
             Some(version) => format!("Java {version}  {}", self.path.display()),
@@ -143,7 +143,7 @@ pub fn detect() -> Vec<Runtime> {
     found
 }
 
-/// `\\?\C:\…` as `C:\…`.
+/// `\\?\C:\...` as `C:\...`.
 fn strip_verbatim(path: PathBuf) -> PathBuf {
     match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
         Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),

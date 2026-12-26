@@ -1,6 +1,7 @@
 //! The right column: the selected instance. Head and actions on top, then what is in it (buttons
 //! that open the content menu) and what it is (version, folders, statistics, sharing).
 
+use super::asked::Known;
 use super::instance_grid::icon_key;
 use super::kit::Rect;
 use super::kit::icons;
@@ -140,7 +141,11 @@ impl Shell {
                 .java_version
                 .as_deref()
                 .unwrap_or(melon_base::home::VERSION);
-            (cx.tf("panel.java_line", &[version]), theme::JAVA)
+            let line = match instance.java_loader {
+                Some(loader) => cx.tf("panel.java_loader_line", &[version, loader.name()]),
+                None => cx.tf("panel.java_line", &[version]),
+            };
+            (line, theme::JAVA)
         } else {
             (
                 cx.tf("panel.melon_line", &[&self.version_label(cx, instance)]),
@@ -196,33 +201,44 @@ impl Shell {
         }
     }
 
-    /// The column: content, version or Java, folders, statistics, sharing, managing.
+    /// The column: version or Java, content, folders, statistics, sharing, managing.
     fn side_column(&mut self, cx: &mut Cx, area: Rect, instance: &Instance, status: &Status) {
-        let java_h = if instance.is_java() { 122.0 } else { 54.0 };
-        let content_h = (11.0 + 3.0 * CONTENT_ROW + 8.0)
-            + java_h
+        let java_h = if instance.is_java() { 150.0 } else { 54.0 };
+        let kinds = content_kinds(instance);
+        let kinds_h = match kinds.len() {
+            0 => 0.0,
+            n => 11.0 + n as f32 * CONTENT_ROW + 8.0,
+        };
+        let content_h = java_h
             + 8.0
+            + kinds_h
             + (11.0 + 4.0 * ROW + 8.0)
             + (11.0 + 36.0 + 8.0)
-            + (11.0 + 7.0 * ROW + 8.0)
+            + (11.0 + if instance.is_java() { 6.0 } else { 7.0 } * ROW + 8.0)
             + (11.0 + 3.0 * ROW + 4.0);
         let mut scroll = std::mem::take(&mut self.side_scroll);
         let mut y = scroll.begin(cx, area, content_h);
         let (x, w) = (area.x, area.w - 5.0);
         let locked = status.busy || status.running == Some(instance.id.as_str());
 
-        y = self.content_block(cx, x, y, w);
-        y += 8.0;
         y = if instance.is_java() {
             self.java_block(cx, x, y, w, instance, locked)
         } else {
             self.version_block(cx, x, y, w, instance, locked)
         };
         y += 8.0;
+        if !kinds.is_empty() {
+            y = self.content_block(cx, x, y, w, kinds);
+            y += 8.0;
+        }
 
         y = cx.section(cx.t("panel.folders"), x, y, w);
         let half = ((w - 4.0) / 2.0).floor();
-        for (i, (key, folder)) in FOLDERS.iter().enumerate() {
+        // A Java game has no Pumpkin plugins.
+        let folders = FOLDERS
+            .iter()
+            .filter(|(_, folder)| !(instance.is_java() && *folder == "plugins"));
+        for (i, (key, folder)) in folders.enumerate() {
             let rect = Rect::new(
                 x + (i % 2) as f32 * (half + 4.0),
                 y + (i / 2) as f32 * ROW,
@@ -336,16 +352,17 @@ impl Shell {
         self.side_scroll = scroll;
     }
 
-    /// Buttons that open the content menu on mods, plugins or shader packs, with their counts.
-    fn content_block(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32) -> f32 {
+    /// Buttons that open the content menu on `kinds` (mods, plugins, shader packs), with their
+    /// counts.
+    fn content_block(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32, kinds: &[ContentKind]) -> f32 {
         let mut y = cx.section(cx.t("panel.content"), x, y, w);
         let rust_missing = self.rust_missing();
-        let kinds = [
-            (ContentKind::Mods, "content.mods"),
-            (ContentKind::Plugins, "content.plugins"),
-            (ContentKind::Shaders, "content.shaders"),
-        ];
-        for (kind, key) in kinds {
+        for &kind in kinds {
+            let key = match kind {
+                ContentKind::Mods => "content.mods",
+                ContentKind::Plugins => "content.plugins",
+                ContentKind::Shaders => "content.shaders",
+            };
             let rect = Rect::new(x, y, w, CONTENT_ROW - 3.0);
             if cx.button(rect, "", Btn::NORMAL) {
                 self.content.open(kind);
@@ -431,6 +448,105 @@ impl Shell {
         y + ROW + 2.0
     }
 
+    /// The mod loader a Java instance starts with and its version: the newest stable one
+    /// unless one is picked.
+    fn loader_row(
+        &mut self,
+        cx: &mut Cx,
+        row: Rect,
+        instance: &Instance,
+        minecraft: &str,
+        locked: bool,
+    ) {
+        let loader = instance.java_loader;
+        // Only the loaders that run this Minecraft version can be picked.
+        let offered = self.offered_loaders(minecraft);
+        let names: Vec<String> = std::iter::once(cx.t("java.vanilla").to_owned())
+            .chain(offered.iter().map(|l| l.name().to_owned()))
+            .collect();
+        let current = match loader {
+            None => Some(0),
+            Some(l) => offered.iter().position(|a| *a == l).map(|i| i + 1),
+        };
+        let loader_w = if loader.is_some() {
+            ((row.w - GAP) * 0.4).floor()
+        } else {
+            row.w
+        };
+        let loader_rect = Rect::new(row.x, row.y, loader_w, row.h);
+        let label = loader.map_or_else(|| names[0].clone(), |l| l.name().to_owned());
+        let picked = cx.dropdown("java-loader", loader_rect, &label, !locked, move || {
+            (names, current)
+        });
+        // Picked before this check, or with another Minecraft version.
+        if let Some(l) = loader
+            && current.is_none()
+        {
+            cx.tooltip(
+                loader_rect,
+                &cx.tf("java.loader_none_tip", &[l.name(), minecraft]),
+            );
+        }
+        if let Some(index) = picked.filter(|i| Some(*i) != current) {
+            let loader = index.checked_sub(1).map(|i| offered[i]);
+            let set = instances::set_java_loader(&self.home, &instance.id, loader, None);
+            self.report(set);
+            self.reload();
+            return;
+        }
+        let Some(loader) = loader else {
+            return;
+        };
+        let version_rect = Rect::new(row.x + loader_w + GAP, row.y, row.w - loader_w - GAP, row.h);
+        let listed = self.loader_releases(loader, minecraft);
+        let newest = cx.t("java.loader_newest").to_owned();
+        let pinned = instance.java_loader_version.clone();
+        // A loader that doesn't run this Minecraft version has nothing to offer.
+        let none = listed == Known::Got(Vec::new());
+        let label = match (&pinned, &listed) {
+            (Some(version), _) => version.clone(),
+            (None, Known::Asking) => cx.t("java.loader_loading").to_owned(),
+            (None, _) if none => cx.tf("java.loader_none", &[minecraft]),
+            (None, _) => newest.clone(),
+        };
+        if none {
+            cx.tooltip(
+                version_rect,
+                &cx.tf("java.loader_none_tip", &[loader.name(), minecraft]),
+            );
+        }
+        let releases = match listed {
+            Known::Got(list) => list,
+            Known::Asking | Known::Failed => Vec::new(),
+        };
+        let current = match &pinned {
+            None => Some(0),
+            Some(v) => releases.iter().position(|r| &r.version == v).map(|i| i + 1),
+        };
+        let items: Vec<String> = std::iter::once(newest)
+            .chain(releases.iter().map(|r| {
+                if r.stable {
+                    r.version.clone()
+                } else {
+                    cx.tf("java.loader_beta", &[&r.version])
+                }
+            }))
+            .collect();
+        let picked = cx.dropdown(
+            "java-loader-version",
+            version_rect,
+            &label,
+            !locked && !none,
+            move || (items, current),
+        );
+        if let Some(index) = picked.filter(|i| Some(*i) != current) {
+            let version = index.checked_sub(1).map(|i| releases[i].version.clone());
+            let set = instances::set_java_loader(&self.home, &instance.id, Some(loader), version);
+            self.report(set);
+            self.reload();
+        }
+    }
+
     /// A Java instance's block, set apart in orange: Minecraft version, runtime, memory.
     fn java_block(
         &mut self,
@@ -451,20 +567,23 @@ impl Shell {
             (true, false) => ("java.no_runtime", theme::WARN),
             (true, true) => ("java.ready", theme::DIM),
         };
-        let text = if key == "java.no_jar" {
+        let mut text = if key == "java.no_jar" {
             cx.tf(key, &[version])
         } else {
             cx.t(key).to_owned()
         };
-        // Title, three dropdowns, then the state, however many lines it wraps to.
-        let rows_h = 6.0 + 11.0 + ROW + 2.0 * (ROW + 2.0) + 1.0;
+        if instance.java_loader.is_none() {
+            text = format!("{text} {}", cx.t("java.loader_hint"));
+        }
+        // Title, four rows of dropdowns, then the state, however many lines it wraps to.
+        let rows_h = 6.0 + 11.0 + 2.0 * ROW + 2.0 * (ROW + 2.0) + 1.0;
         let block = Rect::new(x, y, w, rows_h + cx.paragraph_height(&text, iw) + 6.0);
         cx.frame(block, theme::JAVA_SOFT, theme::alpha(theme::JAVA, 0.45));
         cx.fill(Rect::new(block.x, block.y, 2.0, block.h), theme::JAVA);
         let mut iy = y + 6.0;
         cx.small(&cx.t("java.title").to_uppercase(), ix, iy, theme::JAVA);
         iy += 11.0;
-        let versions = self.java_versions();
+        let versions = self.java_versions_for(instance.java_loader);
         let current = versions.iter().position(|v| v == version);
         let labels: Vec<String> = versions
             .iter()
@@ -482,6 +601,14 @@ impl Shell {
             self.report(set);
             self.reload();
         }
+        iy += ROW;
+        self.loader_row(
+            cx,
+            Rect::new(ix, iy, iw, ROW - 2.0),
+            instance,
+            version,
+            locked,
+        );
         iy += ROW;
 
         let runtimes = self.javas().to_vec();
@@ -623,7 +750,10 @@ impl Shell {
                 Rect::new(x + w - 20.0, y, 20.0, ROW),
             )
         };
-        for kind in Kind::ALL {
+        let kinds = Kind::ALL
+            .into_iter()
+            .filter(|kind| !(instance.is_java() && *kind == Kind::Plugins));
+        for kind in kinds {
             let (label, copy, toggle) = row(y);
             let linked = instance.shared.get(kind);
             let color = if linked { theme::ACCENT } else { theme::TEXT };
@@ -693,5 +823,14 @@ impl Shell {
         }
         cx.tooltip(toggle, cx.t("share.options_tip"));
         y + ROW
+    }
+}
+
+/// The content an instance's panel offers: a Java game holds mods and shader packs once it has
+/// a mod loader to run them, and never Pumpkin plugins.
+fn content_kinds(instance: &Instance) -> &'static [ContentKind] {
+    match (instance.is_java(), instance.java_loader) {
+        (true, None) => &[],
+        (java, _) => ContentKind::of(java),
     }
 }

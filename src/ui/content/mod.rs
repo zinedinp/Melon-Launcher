@@ -13,7 +13,7 @@ use super::kit::{BUTTON_H, Btn, Cx, Rect, Scroll};
 use super::shell::Shell;
 use super::textures::{self, Textures};
 use crate::content::hashes::{Hash, Hashes};
-use crate::content::{Contents, Icon, Kind};
+use crate::content::{Contents, Icon, JavaGame, Kind};
 use crate::web::Icons;
 use crate::web::identify::Identify;
 use std::path::{Path, PathBuf};
@@ -82,9 +82,10 @@ impl ContentMenu {
         }
     }
 
-    /// Another instance was selected: its folder and the `options.txt` its game reads.
-    pub fn set_instance(&mut self, target: Option<(PathBuf, PathBuf)>) {
-        let Some((game_dir, options)) = target else {
+    /// Another instance was selected: its folder, the `options.txt` its game reads, and for a
+    /// Java instance its game.
+    pub fn set_instance(&mut self, target: Option<(PathBuf, PathBuf, Option<JavaGame>)>) {
+        let Some((game_dir, options, java)) = target else {
             self.contents = Contents::default();
             return;
         };
@@ -92,7 +93,17 @@ impl ContentMenu {
             self.scroll.reset();
             self.page = None;
         }
-        self.contents = Contents::load(game_dir, options);
+        if self.contents.java != java {
+            // Searches for another game's mods and packs.
+            self.browse.forget_game();
+        }
+        if !Kind::of(java.is_some()).contains(&self.kind) {
+            self.kind = Kind::Mods;
+        }
+        if java.is_some() && self.view == View::Export {
+            self.view = View::Installed;
+        }
+        self.contents = Contents::load(game_dir, options, java);
     }
 
     /// Opens on `kind`'s installed list.
@@ -246,8 +257,11 @@ impl Shell {
         let mut y = body.y + 8.0;
         let right = body.right() - 8.0;
         let side = 2.0 * BUTTON_H + 10.0;
-        let kinds: Vec<Segment> = Kind::ALL
-            .into_iter()
+        let java = menu.contents.java.is_some();
+        let shown = Kind::of(java);
+        let kinds: Vec<Segment> = shown
+            .iter()
+            .copied()
             .map(|kind| Segment {
                 label: cx.t(kind_key(kind)),
                 count: Some(menu.count(kind)),
@@ -256,7 +270,7 @@ impl Shell {
             .collect();
         let row = Rect::new(x + side, y, right - x - 2.0 * side, tabs::KIND_H);
         if let Some(i) = tabs::kind_bar(cx, row, &kinds) {
-            menu.kind = Kind::ALL[i];
+            menu.kind = shown[i];
             menu.scroll.reset();
             menu.page = None;
             if menu.view == View::Export && menu.kind != Kind::Mods {
@@ -286,7 +300,8 @@ impl Shell {
             (View::Installed, "content.installed"),
             (View::Browse, "content.browse"),
         ];
-        if menu.kind == Kind::Mods {
+        // A Melon mod list to share; a Java instance's jars are no such list.
+        if menu.kind == Kind::Mods && !java {
             views.push((View::Export, "content.export"));
         }
         let segments: Vec<Segment> = views

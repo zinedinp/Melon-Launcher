@@ -1,5 +1,6 @@
 //! Finds out where plugins and shader packs put into an instance by hand come from, and records
-//! it as if they had been downloaded here. Mods tell everything themselves.
+//! it as if they had been downloaded here; for a Java instance its jars too. Melon mods tell
+//! everything themselves.
 
 use super::{Job, modrinth, pumpkin};
 use crate::content::hashes::Stamp;
@@ -35,7 +36,23 @@ impl Identify {
             .unknown(&contents.shaders)
             .map(|e| (e.file.clone(), e.path.clone()))
             .collect();
-        for entry in contents.plugins.iter().chain(&contents.shaders) {
+        let jars: Vec<(String, PathBuf)> = match contents.java {
+            Some(_) => self
+                .unknown(&contents.mods)
+                .map(|e| (e.file.clone(), e.path.clone()))
+                .collect(),
+            None => Vec::new(),
+        };
+        let jar_entries = contents
+            .java
+            .as_ref()
+            .map_or(&[][..], |_| &contents.mods[..]);
+        for entry in contents
+            .plugins
+            .iter()
+            .chain(&contents.shaders)
+            .chain(jar_entries)
+        {
             if let Some(stamp) = entry.stamp {
                 self.asked.insert(entry.path.clone(), stamp);
             }
@@ -51,6 +68,13 @@ impl Identify {
                         records.push((plugin.file, record));
                     }
                 }
+                Ok(Found { dir, records })
+            }));
+        }
+        if !jars.is_empty() {
+            let dir = game_dir.join(Kind::Mods.folder());
+            self.jobs.push(Job::spawn(move |_| {
+                let records = modrinth::identify(&jars)?;
                 Ok(Found { dir, records })
             }));
         }

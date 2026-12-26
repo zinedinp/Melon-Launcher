@@ -4,6 +4,7 @@
 //! launcher knows lives in `launcher_instances.json`, which the client never touches.
 
 use super::shared::{self, Kind};
+use crate::loaders::Loader;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +67,8 @@ pub fn tests_instance(path: &Path) -> Instance {
         path: path.to_path_buf(),
         engine: Engine::Java,
         java_version: None,
+        java_loader: None,
+        java_loader_version: None,
         mojang_java: false,
         group: None,
         played_secs: 0,
@@ -89,6 +92,10 @@ pub struct Instance {
     pub engine: Engine,
     /// Minecraft version of a Java instance.
     pub java_version: Option<String>,
+    /// The mod loader a Java instance starts with; none for vanilla.
+    pub java_loader: Option<Loader>,
+    /// Its version; none until the first start pins the newest stable one.
+    pub java_loader_version: Option<String>,
     /// Official Mojang files. False: extract assets from the jar.
     pub mojang_java: bool,
     pub group: Option<String>,
@@ -171,6 +178,10 @@ struct Meta {
     engine: Engine,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     java_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    java_loader: Option<Loader>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    java_loader_version: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     mojang_java: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -399,6 +410,8 @@ fn from_meta(id: &str, path: &Path, store: &Store, extras: &Extras) -> Instance 
         path: path.to_path_buf(),
         engine: meta.engine,
         java_version,
+        java_loader: meta.java_loader,
+        java_loader_version: meta.java_loader_version,
         mojang_java: meta.mojang_java,
         group: meta.group.filter(|g| !g.trim().is_empty()),
         played_secs: meta.played_secs,
@@ -477,6 +490,8 @@ fn create_from(main: &Path, name: &str, from: Option<&Instance>) -> std::io::Res
         meta.group = from.group.clone();
         meta.engine = from.engine;
         meta.java_version = from.java_version.clone();
+        meta.java_loader = from.java_loader;
+        meta.java_loader_version = from.java_loader_version.clone();
         meta.mojang_java = from.mojang_java;
         meta.use_global_options = from.use_global_options;
         extras.instances.insert(
@@ -597,7 +612,31 @@ pub fn set_java_version(main: &Path, id: &str, version: &str) -> std::io::Result
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
     edit_meta(main, id, |meta| {
-        meta.java_version = Some(version.to_owned())
+        if meta.java_version.as_deref() != Some(version) {
+            // A pinned loader version was for the other Minecraft version.
+            meta.java_loader_version = None;
+        }
+        meta.java_version = Some(version.to_owned());
+    })
+}
+
+/// The mod loader a Java instance starts with, and its version (none: the newest stable,
+/// pinned at the next start).
+pub fn set_java_loader(
+    main: &Path,
+    id: &str,
+    loader: Option<Loader>,
+    version: Option<String>,
+) -> std::io::Result<Instance> {
+    if version
+        .as_deref()
+        .is_some_and(|v| melon_base::home::version_folder(v).is_none())
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    edit_meta(main, id, |meta| {
+        meta.java_loader = loader;
+        meta.java_loader_version = loader.and(version);
     })
 }
 
