@@ -39,6 +39,9 @@ pub struct Release {
 pub struct Platform {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// What lies beside the binary (libraries it loads when it needs them): name to SHA-256.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, String>,
 }
 
 /// Where the catalog in memory came from.
@@ -110,6 +113,18 @@ fn sha_in(releases: &[Release], version: &str, platform: &str) -> Option<String>
 /// SHA-256 of the published game binary for `version` on this platform.
 pub fn game_sha(version: &str, platform: &str) -> Option<String> {
     read(|c| sha_in(&c.game, version, platform))
+}
+
+/// What is published beside the game binary for `version` on this platform.
+pub fn game_files(version: &str, platform: &str) -> BTreeMap<String, String> {
+    read(|c| {
+        c.game
+            .iter()
+            .find(|r| r.version == version)
+            .and_then(|r| r.platforms.get(platform))
+            .map(|p| p.files.clone())
+            .unwrap_or_default()
+    })
 }
 
 /// SHA-256 of the published launcher binary for `version` on this platform.

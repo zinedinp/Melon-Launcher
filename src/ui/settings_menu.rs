@@ -11,6 +11,7 @@ use super::picker::Pick;
 use super::shell::{Action, Purpose, Shell, Status, update_launcher};
 use crate::catalog;
 use crate::cdn;
+use crate::client_apis;
 use crate::lang::LANGUAGES;
 use crate::play::Install;
 use crate::self_update;
@@ -60,6 +61,9 @@ pub struct SettingsMenu {
     /// What cleaning up found; `None` before the first look.
     found_items: Option<Vec<Item>>,
     scan_rx: Option<Receiver<Vec<Item>>>,
+    /// The APIs the clients on disk draw with; `None` until they were asked.
+    apis: Option<Vec<GraphicsApi>>,
+    apis_rx: Option<Receiver<Vec<GraphicsApi>>>,
     cleanup_scroll: Scroll,
     shared_scroll: Scroll,
     /// The controller test's input hub, while its tab is open.
@@ -88,6 +92,8 @@ impl SettingsMenu {
             jar: JarSource::scan(home, melon_base::home::VERSION),
             found_items: None,
             scan_rx: None,
+            apis: None,
+            apis_rx: None,
             cleanup_scroll: Scroll::default(),
             shared_scroll: Scroll::default(),
             pads: None,
@@ -116,6 +122,22 @@ impl SettingsMenu {
             self.scan_rx = None;
             self.found_items = Some(items);
         }
+        if let Some(apis) = self.apis_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.apis_rx = None;
+            self.apis = Some(apis);
+        }
+    }
+
+    /// Asks the clients on disk for their APIs, once a launcher run.
+    fn ask_apis(&mut self, home: PathBuf, settings: Settings) {
+        if self.apis.is_some() || self.apis_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(client_apis::on_disk(&home, &settings));
+        });
+        self.apis_rx = Some(rx);
     }
 
     fn start_scan(&mut self, home: PathBuf, settings: Settings) {
@@ -322,30 +344,39 @@ impl Shell {
     /// greyed out and points here for. Returns the next row's top.
     fn graphics_api_setting(&mut self, cx: &mut Cx, x: f32, y: f32, w: f32) -> f32 {
         let mut y = cx.section(cx.t("settings.graphics_api"), x, y, w);
-        let current = self
-            .settings
-            .graphics_api
-            .and_then(|api| GraphicsApi::ALL.iter().position(|&a| a == api))
+        self.settings_menu
+            .ask_apis(self.home.clone(), self.settings.clone());
+        let picked = self.settings.graphics_api;
+        // The picked one stays listed though no client has it (any more).
+        let known = self.settings_menu.apis.as_deref().unwrap_or_default();
+        let apis: Vec<GraphicsApi> = GraphicsApi::ALL
+            .into_iter()
+            .filter(|api| {
+                *api != GraphicsApi::DirectX12 || known.contains(api) || picked == Some(*api)
+            })
+            .collect();
+        let current = picked
+            .and_then(|api| apis.iter().position(|&a| a == api))
             .map_or(0, |i| i + 1);
         let default = cx.t("settings.graphics_api_default").to_owned();
         let label = match current {
             0 => default.clone(),
-            i => GraphicsApi::ALL[i - 1].name().to_owned(),
+            i => apis[i - 1].name().to_owned(),
         };
         let picked = cx.dropdown(
             "graphics_api",
             Rect::new(x, y, 200.0, 16.0),
             &label,
             true,
-            move || {
+            || {
                 let names = std::iter::once(default)
-                    .chain(GraphicsApi::ALL.iter().map(|api| api.name().to_owned()))
+                    .chain(apis.iter().map(|api| api.name().to_owned()))
                     .collect();
                 (names, Some(current))
             },
         );
         if let Some(index) = picked.filter(|&i| i != current) {
-            self.settings.graphics_api = index.checked_sub(1).map(|i| GraphicsApi::ALL[i]);
+            self.settings.graphics_api = index.checked_sub(1).map(|i| apis[i]);
             self.save_settings();
         }
         y += 16.0 + 4.0;

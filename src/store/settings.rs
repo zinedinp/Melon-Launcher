@@ -72,16 +72,19 @@ pub struct Settings {
 #[serde(rename_all = "lowercase")]
 pub enum GraphicsApi {
     Vulkan,
+    /// On Windows, and only with clients that list it ([`crate::client_apis`]).
+    DirectX12,
     OpenGl,
 }
 
 impl GraphicsApi {
-    pub const ALL: [Self; 2] = [Self::Vulkan, Self::OpenGl];
+    pub const ALL: [Self; 3] = [Self::Vulkan, Self::DirectX12, Self::OpenGl];
 
     /// The name the client's `--api` takes.
     pub const fn flag(self) -> &'static str {
         match self {
             Self::Vulkan => "vulkan",
+            Self::DirectX12 => "directx12",
             Self::OpenGl => "opengl",
         }
     }
@@ -90,6 +93,7 @@ impl GraphicsApi {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Vulkan => "Vulkan",
+            Self::DirectX12 => "DirectX 12",
             Self::OpenGl => "OpenGL",
         }
     }
@@ -219,6 +223,13 @@ mod tests {
             "Melon's own choice stays unwritten"
         );
         let _ = std::fs::remove_dir_all(main);
+    }
+
+    #[test]
+    fn an_api_is_written_as_its_flag() {
+        for api in GraphicsApi::ALL {
+            assert_eq!(serde_json::to_value(api).unwrap(), api.flag());
+        }
     }
 
     #[test]
