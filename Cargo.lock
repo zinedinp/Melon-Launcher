@@ -1419,7 +1419,7 @@ dependencies = [
 [[package]]
 name = "melon-base"
 version = "0.1.2"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#8fd7cdde49836d571611a488e8368292011b3e1f"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#56301329bfcf5a4891d6ce9a94e13a1fb8d40d10"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1473,8 +1473,8 @@ dependencies = [
 
 [[package]]
 name = "melon-services"
-version = "0.16.1+mc26.4.1"
-source = "git+https://github.com/zinedinp/Melon-Client?branch=main#8fd7cdde49836d571611a488e8368292011b3e1f"
+version = "0.16.2+mc26.4.1"
+source = "git+https://github.com/zinedinp/Melon-Client?branch=main#56301329bfcf5a4891d6ce9a94e13a1fb8d40d10"
 dependencies = [
  "flate2",
  "melon-base",
