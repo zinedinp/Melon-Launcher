@@ -3,6 +3,7 @@
 pub mod cleanup;
 pub mod instances;
 pub mod java;
+pub mod relocate;
 pub mod settings;
 pub mod shared;
 

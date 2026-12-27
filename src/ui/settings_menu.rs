@@ -16,6 +16,7 @@ use crate::lang::LANGUAGES;
 use crate::play::Install;
 use crate::self_update;
 use crate::store::cleanup::{self, Item};
+use crate::store::relocate::Part;
 use crate::store::settings::GraphicsApi;
 use crate::store::settings::Settings;
 use crate::store::shared;
@@ -26,6 +27,8 @@ const TAB_W: f32 = 96.0;
 const ROW: f32 = 20.0;
 const MEMORY_STEPS: [u32; 6] = [1024, 2048, 3072, 4096, 6144, 8192];
 const SHARED_ROW: f32 = 26.0;
+/// The width of a folder row's Move button.
+const MOVE_W: f32 = 84.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -106,6 +109,11 @@ impl SettingsMenu {
         self.pad_glyphs.update(renderer);
     }
 
+    /// Shows `path` as the assets' folder.
+    pub(super) fn show_assets_path(&mut self, path: &Path) {
+        self.assets_path.set_value(&path.display().to_string());
+    }
+
     /// Opens on the shared folders next time.
     pub fn show_shared(&mut self) {
         self.tab = Tab::Shared;
@@ -163,14 +171,40 @@ fn kind_key(kind: cleanup::Kind) -> &'static str {
 
 /// A row with a label, a path and an Open button. Returns the y below it.
 fn folder_row(cx: &mut Cx, x: f32, y: f32, w: f32, label: &str, path: &Path) -> f32 {
-    cx.label(label, x, y + 2.0, w - 70.0, theme::TEXT);
+    folder_row_moving(cx, x, y, w, label, path, None).0
+}
+
+/// [`folder_row`] with a Move button left of Open when `movable` says whether it may be
+/// pressed. Returns the y below the row and whether Move was pressed.
+fn folder_row_moving(
+    cx: &mut Cx,
+    x: f32,
+    y: f32,
+    w: f32,
+    label: &str,
+    path: &Path,
+    movable: Option<bool>,
+) -> (f32, bool) {
+    let buttons = if movable.is_some() {
+        70.0 + MOVE_W + GAP
+    } else {
+        70.0
+    };
+    cx.label(label, x, y + 2.0, w - buttons, theme::TEXT);
     cx.small_label(
         &path.display().to_string(),
         x,
         y + 13.0,
-        w - 70.0,
+        w - buttons,
         theme::DIM,
     );
+    let moved = movable.is_some_and(|enabled| {
+        cx.button(
+            Rect::new(x + w - 60.0 - GAP - MOVE_W, y + 2.0, MOVE_W, BUTTON_H),
+            cx.t("folders.move"),
+            Btn::NORMAL.enabled(enabled),
+        )
+    });
     if cx.button(
         Rect::new(x + w - 60.0, y + 2.0, 60.0, BUTTON_H),
         cx.t("common.open"),
@@ -179,7 +213,7 @@ fn folder_row(cx: &mut Cx, x: f32, y: f32, w: f32, label: &str, path: &Path) -> 
         let _ = std::fs::create_dir_all(path);
         melon_base::platform::open_dir(path);
     }
-    y + 26.0
+    (y + 26.0, moved)
 }
 
 impl Shell {
@@ -217,7 +251,7 @@ impl Shell {
         match self.settings_menu.tab {
             Tab::General => self.settings_general(cx, page, out),
             Tab::Java => self.settings_java(cx, page),
-            Tab::Folders => self.settings_folders(cx, page),
+            Tab::Folders => self.settings_folders(cx, page, status),
             Tab::Assets => self.settings_assets(cx, page, status, out),
             Tab::Shared => self.settings_shared(cx, page, status),
             Tab::Cleanup => self.settings_cleanup(cx, page, status),
@@ -494,19 +528,25 @@ impl Shell {
         cx.paragraph(cx.t("settings.java_note"), x, y + 26.0, w, theme::DIM);
     }
 
-    fn settings_folders(&mut self, cx: &mut Cx, page: Rect) {
+    fn settings_folders(&mut self, cx: &mut Cx, page: Rect, status: &Status) {
         let (x, w) = (page.x, page.w.min(380.0));
         let mut y = cx.section(cx.t("settings.folders"), x, page.y, w);
         let home = self.home.clone();
         y = folder_row(cx, x, y, w, cx.t("folders.melon"), &home);
-        y = folder_row(
-            cx,
-            x,
-            y,
-            w,
-            cx.t("folders.instances"),
-            &home.join("instances"),
-        );
+        // Nothing moves under a running game or a download.
+        let free = !status.busy && status.running.is_none();
+        for (part, key) in [
+            (Part::Settings, "folders.settings"),
+            (Part::Instances, "folders.instances"),
+            (Part::Assets, "folders.assets"),
+        ] {
+            let dir = part.dir(&home, &self.settings);
+            let (below, moved) = folder_row_moving(cx, x, y, w, cx.t(key), &dir, Some(free));
+            y = below;
+            if moved {
+                self.picker.folder(Pick::MoveFolder(part), cx.t(key));
+            }
+        }
         y = folder_row(
             cx,
             x,
@@ -516,14 +556,7 @@ impl Shell {
             &cdn::versions_dir(&home),
         );
         y = folder_row(cx, x, y, w, cx.t("folders.shared"), &shared::root(&home));
-        folder_row(
-            cx,
-            x,
-            y,
-            w,
-            cx.t("folders.assets"),
-            &self.settings.assets_dir(&home),
-        );
+        cx.paragraph(cx.t("folders.move_note"), x, y + 4.0, w, theme::DIM);
     }
 
     fn settings_assets(&mut self, cx: &mut Cx, page: Rect, status: &Status, out: &mut Vec<Action>) {

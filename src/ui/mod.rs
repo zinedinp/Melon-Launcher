@@ -10,6 +10,7 @@ mod instance_panel;
 mod jar;
 pub mod kit;
 pub mod login;
+mod move_folder;
 pub mod overlay;
 mod picker;
 mod provider_login;

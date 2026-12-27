@@ -89,7 +89,7 @@ pub fn ensure(main: &Path) -> bool {
     }
     ensure_folders(&global);
     let options = global.join(OPTIONS);
-    let old_options = main.join("instances").join("melon").join(OPTIONS);
+    let old_options = super::instances::dir(main, super::instances::MELON).join(OPTIONS);
     if !options.exists() && old_options.is_file() {
         let _ = std::fs::copy(old_options, options);
     }

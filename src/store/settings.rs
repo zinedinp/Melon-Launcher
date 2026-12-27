@@ -109,12 +109,22 @@ impl GraphicsApi {
 }
 
 impl Settings {
+    /// The settings of the data folder `main`, from the settings' folder
+    /// ([`melon_base::folders`]).
     pub fn load(main: &Path) -> Self {
-        melon_base::json_file::load(&main.join(FILE)).unwrap_or_default()
+        melon_base::json_file::load(&melon_base::folders::settings_dir(main).join(FILE))
+            .unwrap_or_default()
+    }
+
+    /// Writes the settings, or says why not.
+    pub fn try_save(&self, main: &Path) -> std::io::Result<()> {
+        let dir = melon_base::folders::settings_dir(main);
+        std::fs::create_dir_all(&dir)?;
+        melon_base::json_file::save(&dir.join(FILE), self)
     }
 
     pub fn save(&self, main: &Path) {
-        if let Err(e) = melon_base::json_file::save(&main.join(FILE), self) {
+        if let Err(e) = self.try_save(main) {
             eprintln!("{FILE} not saved: {e}");
         }
     }

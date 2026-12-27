@@ -184,6 +184,8 @@ pub struct Shell {
     pub rust_guide: bool,
     /// The native file dialog, open on its own thread.
     pub picker: Picker,
+    /// The settings, instances or assets being moved to another folder.
+    pub(super) moving: Option<super::move_folder::Moving>,
     /// The Minecraft releases whose client jar is on this computer
     /// ([`melon_base::prepare::local_releases`]), newest first.
     local_releases: Vec<String>,
@@ -270,7 +272,9 @@ fn launcher_line(cx: &Cx) -> InfoLine {
 
 impl Shell {
     pub fn new(home: &Path) -> Self {
-        let fresh = !home.join("instances").exists() && !home.join("launcher.json").exists();
+        let folders = melon_base::folders::Folders::load(home);
+        let fresh = !folders.instances(home).exists()
+            && !folders.settings(home).join("launcher.json").exists();
         instances::init(home);
         if shared::ensure(home) {
             instances::relink_all(home);
@@ -304,6 +308,7 @@ impl Shell {
             rust: RustCheck::default(),
             rust_guide: false,
             picker: Picker::default(),
+            moving: None,
             local_releases: Vec::new(),
             local_rx: None,
             mojang_releases: Vec::new(),
@@ -810,8 +815,9 @@ impl Shell {
         if let Some((pick, path)) = self.picker.poll() {
             self.picked(pick, &path);
         }
+        self.poll_move(cx);
         let mut out = Vec::new();
-        let free = !modal && !cx.popup.is_open() && !self.picker.is_open();
+        let free = !modal && !cx.popup.is_open() && !self.picker.is_open() && self.moving.is_none();
         // What opens in this frame reacts from the next one on: the press that opened it is
         // not its own.
         let (page_was_open, prompt_was_open) = (self.page != Page::Main, self.prompt.is_some());
@@ -901,13 +907,14 @@ impl Shell {
                 .jar
                 .set(Some(melon_base::prepare::from_jar(path.to_path_buf()))),
             Pick::AssetsFolder => self.set_assets_folder(path),
+            Pick::MoveFolder(part) => self.start_move(part, path),
         }
     }
 
-    /// Dims the window while a file dialog is open, saying what it waits for.
+    /// Dims the window while a file dialog is open or a folder moves, saying what it waits for.
     fn picker_shade(&self, cx: &mut Cx) {
         if !self.picker.is_open() {
-            return;
+            return self.move_shade(cx);
         }
         cx.shade();
         let all = Rect::new(0.0, 0.0, cx.width(), cx.height());

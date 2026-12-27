@@ -17,6 +17,8 @@ pub enum Pick {
     AssetsJar,
     /// The folder assets are extracted into.
     AssetsFolder,
+    /// The folder this part of the data folder moves into.
+    MoveFolder(crate::store::relocate::Part),
 }
 
 /// The one dialog that may be open.

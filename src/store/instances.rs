@@ -1,10 +1,12 @@
-//! Instances: game folders under `instances/`, none of them forced.
+//! Instances: game folders under `instances/` (or where [`melon_base::folders`] has them), none
+//! of them forced.
 //!
 //! `instances.json` keeps the fields the game client also reads and rewrites; what only the
 //! launcher knows lives in `launcher_instances.json`, which the client never touches.
 
 use super::shared::{self, Kind};
 use crate::loaders::Loader;
+use melon_base::folders::settings_dir;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,7 +29,6 @@ const CLIENT_DEFAULTS: [&str; 2] = [MELON, "vanilla"];
 pub const LOCAL_VERSION: &str = "local";
 const FILE: &str = "instances.json";
 const EXTRAS_FILE: &str = "launcher_instances.json";
-const OWN: &str = "instances";
 const ICON: &str = "icon.png";
 /// The biggest side an instance icon is saved at.
 pub const ICON_SIDE: u32 = 128;
@@ -200,11 +201,11 @@ struct Store {
 
 impl Store {
     fn load(main: &Path) -> Store {
-        melon_base::json_file::load(&main.join(FILE)).unwrap_or_default()
+        melon_base::json_file::load(&settings_dir(main).join(FILE)).unwrap_or_default()
     }
 
     fn save(&self, main: &Path) {
-        if let Err(e) = melon_base::json_file::save(&main.join(FILE), self) {
+        if let Err(e) = melon_base::json_file::save(&settings_dir(main).join(FILE), self) {
             eprintln!("{FILE} not saved: {e}");
         }
     }
@@ -239,11 +240,11 @@ struct Extras {
 
 impl Extras {
     fn load(main: &Path) -> Extras {
-        melon_base::json_file::load(&main.join(EXTRAS_FILE)).unwrap_or_default()
+        melon_base::json_file::load(&settings_dir(main).join(EXTRAS_FILE)).unwrap_or_default()
     }
 
     fn save(&self, main: &Path) {
-        if let Err(e) = melon_base::json_file::save(&main.join(EXTRAS_FILE), self) {
+        if let Err(e) = melon_base::json_file::save(&settings_dir(main).join(EXTRAS_FILE), self) {
             eprintln!("{EXTRAS_FILE} not saved: {e}");
         }
     }
@@ -281,7 +282,12 @@ pub fn slug(name: &str) -> String {
 
 /// The folder of the instance `id`.
 pub fn dir(main: &Path, id: &str) -> PathBuf {
-    main.join(OWN).join(id)
+    root(main).join(id)
+}
+
+/// The folder the instances' folders are in.
+pub fn root(main: &Path) -> PathBuf {
+    melon_base::folders::instances_dir(main)
 }
 
 /// Creates the folders every instance has, where they are missing.
@@ -298,7 +304,7 @@ pub fn ensure_dirs(game_dir: &Path) {
 
 /// First run: creates "Melon latest" in a fresh folder, or adopts the instances already there.
 pub fn init(main: &Path) {
-    if main.join(EXTRAS_FILE).exists() {
+    if settings_dir(main).join(EXTRAS_FILE).exists() {
         return;
     }
     let mut extras = Extras::default();
@@ -331,7 +337,7 @@ fn migrate_legacy(main: &Path, melon: &Path) {
 
 /// Folder names under `instances/`.
 fn folders(main: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(main.join(OWN))
+    let mut names: Vec<String> = std::fs::read_dir(root(main))
         .into_iter()
         .flatten()
         .flatten()
@@ -461,7 +467,7 @@ fn create_from(main: &Path, name: &str, from: Option<&Instance>) -> std::io::Res
     if list(main).iter().any(|i| i.name.eq_ignore_ascii_case(name)) {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
-    std::fs::create_dir_all(main.join(OWN))?;
+    std::fs::create_dir_all(root(main))?;
     let base = slug(name);
     let id = (1..)
         .map(|n| {
