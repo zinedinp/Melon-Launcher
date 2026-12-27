@@ -72,16 +72,27 @@ pub struct Settings {
 #[serde(rename_all = "lowercase")]
 pub enum GraphicsApi {
     Vulkan,
+    /// Both on Windows, and only with clients that list them
+    /// ([`crate::client_apis`]).
+    DirectX12,
+    DirectX11,
     OpenGl,
 }
 
 impl GraphicsApi {
-    pub const ALL: [Self; 2] = [Self::Vulkan, Self::OpenGl];
+    pub const ALL: [Self; 4] = [Self::Vulkan, Self::DirectX12, Self::DirectX11, Self::OpenGl];
+
+    /// Whether every client has it, those too old for `--apis` as well.
+    pub const fn is_everywhere(self) -> bool {
+        matches!(self, Self::Vulkan | Self::OpenGl)
+    }
 
     /// The name the client's `--api` takes.
     pub const fn flag(self) -> &'static str {
         match self {
             Self::Vulkan => "vulkan",
+            Self::DirectX12 => "directx12",
+            Self::DirectX11 => "directx11",
             Self::OpenGl => "opengl",
         }
     }
@@ -90,6 +101,8 @@ impl GraphicsApi {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Vulkan => "Vulkan",
+            Self::DirectX12 => "DirectX 12",
+            Self::DirectX11 => "DirectX 11",
             Self::OpenGl => "OpenGL",
         }
     }
@@ -219,6 +232,13 @@ mod tests {
             "Melon's own choice stays unwritten"
         );
         let _ = std::fs::remove_dir_all(main);
+    }
+
+    #[test]
+    fn an_api_is_written_as_its_flag() {
+        for api in GraphicsApi::ALL {
+            assert_eq!(serde_json::to_value(api).unwrap(), api.flag());
+        }
     }
 
     #[test]

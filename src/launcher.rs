@@ -3,6 +3,7 @@
 
 use crate::catalog;
 use crate::cdn;
+use crate::client_apis;
 use crate::java_play;
 use crate::lang::Strings;
 use crate::play::{self, Client, Facts, Install};
@@ -566,6 +567,7 @@ fn spawn_game(
     let instance = instances::find(home, &request.instance)
         .ok_or_else(|| format!("no instance {}", request.instance))?;
     shared::apply_options(home, &instance);
+    let mut missing_api = None;
     let mut cmd = if instance.is_java() {
         let accounts = auth::accounts::Accounts::load(home);
         let account = request
@@ -583,14 +585,22 @@ fn spawn_game(
         )?
     } else {
         instances::ensure_dirs(&instance.path);
-        let mut cmd = Command::new(melon_binary(home, &settings, &instance)?);
+        let client = melon_binary(home, &settings, &instance)?;
+        let mut cmd = Command::new(&client);
         cmd.arg("--game");
         cmd.args(["--instance", &instance.id]);
         if let Some(address) = &request.join {
             cmd.args(["--join", address]);
         }
-        if let Some(api) = settings.graphics_api {
-            cmd.args(["--api", api.flag()]);
+        // An unknown API would end the start.
+        match settings.graphics_api {
+            Some(api) if !api.is_everywhere() && !client_apis::of(&client).contains(&api) => {
+                missing_api = Some(api);
+            }
+            Some(api) => {
+                cmd.args(["--api", api.flag()]);
+            }
+            None => {}
         }
         if validation || settings.validation {
             cmd.arg("--vulkan-validation");
@@ -637,6 +647,13 @@ fn spawn_game(
     // Only the program: the arguments of a Java start hold the access token.
     let program = melon_base::sysinfo::home_relative(Path::new(cmd.get_program()));
     log_line(&file, &format!("starting {program}"));
+    if let Some(api) = missing_api {
+        let name = api.name();
+        log_line(
+            &file,
+            &format!("this client has no {name}: it picks its own graphics API"),
+        );
+    }
     #[cfg(target_os = "linux")]
     if let Some(globs) = drivers_out {
         // The loader then warns that it ignored those drivers: this says why.

@@ -5,6 +5,7 @@ mod assets;
 mod authlib;
 mod catalog;
 mod cdn;
+mod client_apis;
 mod content;
 mod download;
 mod java_play;

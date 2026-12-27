@@ -3,6 +3,7 @@
 use crate::download::{download_checked, file_digest, patient};
 use crate::store::settings::Settings;
 use sha2::Sha256;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -248,6 +249,8 @@ pub fn fetch_game(
     let bin_url = format!("{}{}", folder, game_bin());
     let listed = crate::catalog::game_sha(version, platform_folder());
     let expected = expected_sha(&cdn, &folder, game_bin(), listed, progress)?;
+    let files = crate::catalog::game_files(version, platform_folder());
+    fetch_beside(home, version, &folder, &files, progress)?;
     if dest.is_file()
         && let Some(have) = sha256_file(&dest)
         && have == expected
@@ -269,6 +272,42 @@ pub fn fetch_game(
     let _ = std::fs::write(dest.with_extension("sha256"), &expected);
     progress(Progress::line(format!("saved {}", dest.display())));
     Ok(dest)
+}
+
+/// Fetches the `files` (name to SHA-256) a version has beside its binary, before the binary:
+/// a version counts as installed by that. One another version has as well is copied.
+fn fetch_beside(
+    home: &Path,
+    version: &str,
+    folder: &str,
+    files: &BTreeMap<String, String>,
+    progress: &dyn Fn(Progress),
+) -> Result<(), String> {
+    let dir = versions_dir(home).join(version);
+    for (name, expected) in files {
+        if !safe_version(name) || name == game_bin() {
+            return Err(format!("bad file name {name}"));
+        }
+        let expected = parse_sha256_line(expected).ok_or_else(|| format!("{name}: no hash"))?;
+        let same = |path: &Path| path.is_file() && sha256_file(path).as_ref() == Some(&expected);
+        let dest = dir.join(name);
+        if same(&dest) {
+            continue;
+        }
+        let elsewhere = installed_versions(home)
+            .iter()
+            .map(|other| versions_dir(home).join(other).join(name))
+            .find(|path| same(path));
+        if let Some(from) = elsewhere {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            std::fs::copy(&from, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+            continue;
+        }
+        let url = format!("{folder}{name}");
+        progress(Progress::line(format!("GET {url}")));
+        download_verified(&url, &dest, &expected, progress)?;
+    }
+    Ok(())
 }
 
 /// First token of a `sha256sum` line (`<hash>  <name>`).
@@ -386,6 +425,29 @@ pub(crate) mod tests {
                 .verify(b"{\"latest\":{}}", "not a signature")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_file_another_version_has_is_copied() {
+        let home = crate::store::scratch("cdn-beside");
+        let old = versions_dir(&home).join("1.0.0");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(game_bin()), b"old").unwrap();
+        std::fs::write(old.join("a.dll"), b"library").unwrap();
+        let hash = sha256_file(&old.join("a.dll")).unwrap();
+        let fetch = |name: &str, hash: &str| {
+            let files = BTreeMap::from([(name.to_owned(), hash.to_owned())]);
+            // Nothing answers there: only the copy can work.
+            fetch_beside(&home, "1.1.0", "http://127.0.0.1:1/", &files, &|_| {})
+        };
+        assert_eq!(fetch("a.dll", &hash), Ok(()));
+        let new = versions_dir(&home).join("1.1.0");
+        assert_eq!(std::fs::read(new.join("a.dll")).unwrap(), b"library");
+        assert!(!is_installed(&home, "1.1.0"));
+        assert!(fetch("../a.dll", &hash).is_err());
+        assert!(fetch(game_bin(), &hash).is_err());
+        assert!(fetch("b.dll", "not a hash").is_err());
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
