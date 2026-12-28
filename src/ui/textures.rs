@@ -52,6 +52,11 @@ impl Textures {
         None
     }
 
+    /// The program's icon as a texture.
+    pub fn logo(&mut self) -> Option<TextureId> {
+        self.get("logo", logo)
+    }
+
     /// Forgets `key`, so a changed file is read again.
     pub fn forget(&mut self, key: &str) {
         self.waiting.retain(|(waiting, _)| waiting != key);
@@ -82,6 +87,13 @@ impl Textures {
             }
         }
     }
+}
+
+/// The program's icon, 48 pixels wide: its bytes are part of the binary.
+pub fn logo() -> Option<RgbaImage> {
+    image::load_from_memory(include_bytes!("../../packaging/melon-48.png"))
+        .ok()
+        .map(bounded)
 }
 
 fn bounded(image: image::DynamicImage) -> RgbaImage {
@@ -119,4 +131,17 @@ pub fn png_in_zip(zip: &Path, name: &str) -> Option<RgbaImage> {
     let mut bytes = Vec::new();
     entry.read_to_end(&mut bytes).ok()?;
     image::load_from_memory(&bytes).ok().map(bounded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_logo_is_a_square_picture_with_clear_corners() {
+        let logo = logo().expect("the embedded icon is a PNG");
+        assert_eq!(logo.dimensions(), (48, 48));
+        assert_eq!(logo.get_pixel(0, 0).0[3], 0, "clear around the block");
+        assert_eq!(logo.get_pixel(24, 24).0[3], 255);
+    }
 }

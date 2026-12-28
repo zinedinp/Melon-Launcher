@@ -13,6 +13,10 @@ use crate::play::Install;
 const CARD_W: f32 = 360.0;
 const PAD: f32 = 14.0;
 const NEXT_W: f32 = 170.0;
+/// The program's icon, beside its name over the card.
+const LOGO: f32 = 24.0;
+/// What the icon and the name take over the card, with the gap below them.
+const LOGO_H: f32 = LOGO + 10.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -64,24 +68,28 @@ impl Shell {
             return;
         }
 
-        let logo = cx.height() >= welcome.height + 64.0;
-        let block = welcome.height + if logo { 30.0 } else { 0.0 };
+        let logo = cx.height() >= welcome.height + LOGO_H + 34.0;
+        let block = welcome.height + if logo { LOGO_H } else { 0.0 };
         let top = ((cx.height() - block) / 2.0).max(4.0).round();
         let x = ((cx.width() - CARD_W) / 2.0).round();
         if logo {
             let scale = 2.0;
-            let w = cx.text_width("Melon") * scale;
+            let w = LOGO + GAP + cx.text_width("Melon") * scale;
+            let left = (x + (CARD_W - w) / 2.0).round();
+            if let Some(texture) = self.textures.logo() {
+                cx.image(texture, Rect::new(left, top, LOGO, LOGO));
+            }
             cx.ui.text_scaled(
                 "Melon",
-                (x + (CARD_W - w) / 2.0).round(),
-                top,
+                left + LOGO + GAP,
+                top + (LOGO - 8.0 * scale) / 2.0,
                 theme::ACCENT,
                 scale,
             );
         }
         let card = Rect::new(
             x,
-            if logo { top + 30.0 } else { top },
+            if logo { top + LOGO_H } else { top },
             CARD_W,
             welcome.height,
         );

@@ -36,6 +36,8 @@ use std::time::{Duration, Instant};
 pub const TOPBAR_H: f32 = 36.0;
 pub const PAD: f32 = 6.0;
 const PLAY_W: f32 = 112.0;
+/// The program's icon at the left end of the quick bar.
+const LOGO: f32 = 24.0;
 const ACCOUNT_W: f32 = 172.0;
 /// The selected instance's column on the right.
 const PANEL_W: f32 = 264.0;
@@ -1017,12 +1019,12 @@ impl Shell {
         let account = Rect::new(account_x, 5.0, ACCOUNT_W, 26.0);
         self.account_switcher(cx, account, status);
 
-        let info = Rect::new(
-            PAD + 2.0,
-            0.0,
-            (account.x - PAD * 2.0 - 2.0).max(0.0),
-            TOPBAR_H,
-        );
+        let logo = Rect::new(PAD, 6.0, LOGO, LOGO);
+        if let Some(texture) = self.textures.logo() {
+            cx.image(texture, logo);
+        }
+        let info_x = logo.right() + PAD;
+        let info = Rect::new(info_x, 0.0, (account.x - PAD - info_x).max(0.0), TOPBAR_H);
         self.info(cx, info, status, out);
     }
 

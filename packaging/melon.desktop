@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Melon
+Comment=Launcher for the Melon Minecraft client
+Comment[de]=Launcher für den Minecraft-Client Melon
+# Exec: the path of the built program; install.sh fills it in.
+Exec=melon-launcher
+Icon=melon-face
+Terminal=false
+Categories=Game;
+StartupWMClass=melon
